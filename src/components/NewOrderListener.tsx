@@ -178,19 +178,19 @@ export function NewOrderListener() {
                 </div>
                 <ul className="mt-2 space-y-1 text-sm">
                   {itemsList.map((i: any, idx: number) => (
-                    <li key={idx} className="flex justify-between items-start gap-2 border-b border-border/30 pb-1.5 last:border-0 last:pb-0">
-                      <div className="min-w-0 flex-1">
-                        <div className="font-medium text-foreground flex items-center flex-wrap gap-1.5 text-xs">
-                          <span className="font-semibold">{i.name}</span>
+                    <li key={idx} className="flex justify-between items-start gap-2 border-b border-border/30 pb-2 last:border-0 last:pb-0">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="font-bold text-foreground text-sm leading-tight">{i.name}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
                           {getItemCategory(i) && (
-                            <span className="inline-block rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
-                              🏷 {getItemCategory(i)}
+                            <span className="inline-flex items-center rounded-md bg-primary/10 border border-primary/20 px-1.5 py-0.5 text-[10px] font-bold text-primary">
+                              {getItemCategory(i)}
                             </span>
                           )}
-                          <span className="text-muted-foreground font-normal">× {i.qty_kg} kg</span>
+                          <span className="text-muted-foreground font-medium">× {i.qty_kg} kg</span>
                         </div>
                       </div>
-                      <span className="shrink-0 font-semibold text-xs">
+                      <span className="shrink-0 font-bold text-sm text-foreground">
                         {inr((i.price || 0) * (i.qty_kg || 1))}
                       </span>
                     </li>

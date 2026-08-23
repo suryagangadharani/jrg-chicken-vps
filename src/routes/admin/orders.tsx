@@ -233,19 +233,22 @@ function AdminOrders() {
                 <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Items</div>
                 <ul className="mt-2 space-y-2">
                   {itemsList.map((i: any, idx: number) => (
-                    <li key={idx} className="flex flex-wrap items-start justify-between gap-2 border-b border-border/40 pb-2 last:border-0 last:pb-0">
-                      <div className="min-w-0 flex-1">
-                        <div className="font-medium text-foreground flex items-center flex-wrap gap-2">
-                          <span className="font-semibold">{i.name}</span>
+                    <li key={idx} className="flex items-start justify-between gap-3 border-b border-border/40 pb-2.5 last:border-0 last:pb-0">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="font-bold text-foreground text-base leading-tight">{i.name}</div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
                           {getItemCategory(i) && (
-                            <span className="inline-block rounded-md bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
-                              🏷 {getItemCategory(i)}
+                            <span className="inline-flex items-center rounded-md bg-primary/10 border border-primary/20 px-2 py-0.5 text-[11px] font-bold text-primary">
+                              {getItemCategory(i)}
                             </span>
                           )}
-                          <span className="text-muted-foreground font-normal">× {i.qty_kg} kg</span>
+                          <span className="text-muted-foreground font-medium">× {i.qty_kg} kg</span>
+                          <span className="text-muted-foreground">({inr(i.price || 0)}/kg)</span>
                         </div>
                       </div>
-                      <span className="font-semibold">{inr(i.price * i.qty_kg)}</span>
+                      <div className="text-right">
+                        <span className="font-bold text-base text-foreground">{inr((i.price || 0) * (i.qty_kg || 1))}</span>
+                      </div>
                     </li>
                   ))}
                 </ul>

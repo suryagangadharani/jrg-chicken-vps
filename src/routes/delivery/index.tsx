@@ -338,19 +338,19 @@ function DeliveryDashboardPage() {
                   </div>
                   <div className="rounded-xl border border-border/60 p-3 space-y-2 bg-background">
                     {itemsList.map((item: any, idx: number) => (
-                      <div key={idx} className="flex justify-between items-center text-xs py-1 border-b border-border/40 last:border-0">
-                        <div className="flex flex-col gap-0.5">
-                          <span className="font-semibold text-foreground flex items-center gap-1.5 flex-wrap">
-                            {item.name}
+                      <div key={idx} className="flex justify-between items-start text-xs py-1.5 border-b border-border/40 last:border-0">
+                        <div className="flex flex-col gap-1 min-w-0 flex-1">
+                          <span className="font-bold text-foreground text-sm leading-tight">{item.name}</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {getItemCategory(item) && (
-                              <span className="inline-block rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
-                                🏷 {getItemCategory(item)}
+                              <span className="inline-flex items-center rounded-md bg-primary/10 border border-primary/20 px-1.5 py-0.5 text-[10px] font-bold text-primary">
+                                {getItemCategory(item)}
                               </span>
                             )}
-                          </span>
-                          <span className="text-muted-foreground text-[11px]">Quantity: {item.qty_kg} kg</span>
+                            <span className="text-muted-foreground text-[11px]">Quantity: {item.qty_kg} kg</span>
+                          </div>
                         </div>
-                        <span className="font-bold text-foreground text-sm">{inr((item.price || 0) * (item.qty_kg || 1))}</span>
+                        <span className="font-bold text-foreground text-sm shrink-0 ml-2">{inr((item.price || 0) * (item.qty_kg || 1))}</span>
                       </div>
                     ))}
                     <div className="border-t border-border pt-2 mt-2 flex justify-between items-center font-bold text-sm">

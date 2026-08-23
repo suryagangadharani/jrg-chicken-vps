@@ -961,10 +961,62 @@ app.post("/api/orders", requireAuth, async (req: AuthenticatedRequest, res) => {
   }
 });
 
+async function hydrateOrdersCategories(orders: any[]): Promise<any[]> {
+  if (!Array.isArray(orders) || orders.length === 0) return orders || [];
+  try {
+    const mapRes = await query(
+      `SELECT p.id as product_id, LOWER(p.name) as product_name_lower, p.slug as product_slug, p.category_id, c.name as category_name 
+       FROM products p 
+       JOIN categories c ON p.category_id = c.id`
+    );
+    const prodIdMap = new Map<string, { category_id: string; category_name: string }>();
+    const prodNameMap = new Map<string, { category_id: string; category_name: string }>();
+
+    mapRes.rows.forEach((r) => {
+      const info = { category_id: String(r.category_id), category_name: String(r.category_name) };
+      if (r.product_id) prodIdMap.set(String(r.product_id), info);
+      if (r.product_slug) prodIdMap.set(String(r.product_slug), info);
+      if (r.product_name_lower) prodNameMap.set(String(r.product_name_lower).trim(), info);
+    });
+
+    return orders.map((o) => {
+      if (!o || !Array.isArray(o.items)) return o;
+      const hydratedItems = o.items.map((item: any) => {
+        if (!item) return item;
+        if (item.category_name || item.category) {
+          return item;
+        }
+        let categoryId = item.category_id || null;
+        let categoryName = null;
+
+        if (item.product_id && prodIdMap.has(String(item.product_id))) {
+          const match = prodIdMap.get(String(item.product_id))!;
+          categoryId = categoryId || match.category_id;
+          categoryName = match.category_name;
+        } else if (item.name && prodNameMap.has(String(item.name).toLowerCase().trim())) {
+          const match = prodNameMap.get(String(item.name).toLowerCase().trim())!;
+          categoryId = categoryId || match.category_id;
+          categoryName = match.category_name;
+        }
+
+        if (categoryName) {
+          return { ...item, category_id: categoryId, category_name: categoryName };
+        }
+        return item;
+      });
+      return { ...o, items: hydratedItems };
+    });
+  } catch (err) {
+    console.error("Error hydrating order categories:", err);
+    return orders;
+  }
+}
+
 app.get("/api/orders/my-orders", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const result = await query("SELECT * FROM orders WHERE user_id = $1 ORDER BY created_at DESC", [req.user!.id]);
-    res.json(result.rows);
+    const hydrated = await hydrateOrdersCategories(result.rows);
+    res.json(hydrated);
   } catch (err: any) {
     res.status(500).json({ error: "Failed to fetch order history" });
   }
@@ -985,16 +1037,18 @@ app.get("/api/orders/:id", authenticateToken, async (req: AuthenticatedRequest, 
       }
     }
 
-    res.json(order);
+    const hydrated = await hydrateOrdersCategories([order]);
+    res.json(hydrated[0]);
   } catch (err: any) {
     res.status(500).json({ error: "Failed to fetch order details" });
   }
 });
 
-app.get("/api/admin/orders", requireAdmin, async (_req, res) => {
+app.get(["/api/admin/orders", "/api/delivery/orders"], requireAuth, async (_req, res) => {
   try {
     const result = await query("SELECT * FROM orders ORDER BY created_at DESC");
-    res.json(result.rows);
+    const hydrated = await hydrateOrdersCategories(result.rows);
+    res.json(hydrated);
   } catch (err: any) {
     res.status(500).json({ error: "Failed to fetch orders" });
   }
