@@ -844,8 +844,50 @@ app.post("/api/orders", requireAuth, async (req: AuthenticatedRequest, res) => {
       payment_method,
     } = req.body;
 
-    if (!customer_name || !customer_phone || !address_line1 || !items || !total) {
+    if (!customer_name || !customer_phone || !address_line1 || !items || !Array.isArray(items) || items.length === 0 || !total) {
       return res.status(400).json({ error: "Missing required order information." });
+    }
+
+    // Validate and attach exact category snapshot for every ordered item
+    const processedItems: any[] = [];
+    for (const item of items) {
+      let categoryId = item.category_id || null;
+      let categoryName = item.category_name || item.category || null;
+
+      if (!categoryName && item.product_id) {
+        // Fallback: Query existing category details from database for this product
+        try {
+          const prodCatRes = await query(
+            `SELECT p.category_id, c.name as category_name 
+             FROM products p 
+             LEFT JOIN categories c ON p.category_id = c.id 
+             WHERE p.id::text = $1 OR p.slug = $1`,
+            [item.product_id]
+          );
+          if (prodCatRes.rows.length > 0 && prodCatRes.rows[0].category_name) {
+            categoryId = prodCatRes.rows[0].category_id || categoryId;
+            categoryName = prodCatRes.rows[0].category_name;
+          }
+        } catch (dbErr) {
+          console.error(`[ORDER CREATION DB ERROR] Failed to fetch product category for product_id=${item.product_id}:`, dbErr);
+        }
+      }
+
+      if (!categoryName || typeof categoryName !== "string" || categoryName.trim().length === 0) {
+        console.error(`[ORDER CREATION ERROR] Missing category for product "${item.name}" (id: ${item.product_id})`);
+        return res.status(400).json({
+          error: `Category information is missing for product "${item.name || 'Selected item'}". Please re-select the item from the catalog.`,
+        });
+      }
+
+      processedItems.push({
+        product_id: item.product_id || null,
+        category_id: categoryId,
+        category_name: categoryName.trim(),
+        name: item.name,
+        qty_kg: item.qty_kg,
+        price: item.price,
+      });
     }
 
     const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
@@ -879,7 +921,7 @@ app.post("/api/orders", requireAuth, async (req: AuthenticatedRequest, res) => {
         city || "Jangareddygudem",
         pincode || "534447",
         landmark || "",
-        JSON.stringify(items),
+        JSON.stringify(processedItems),
         subtotal,
         delivery_fee || 0,
         discount || 0,

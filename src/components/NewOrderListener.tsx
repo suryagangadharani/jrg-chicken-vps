@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { realtime } from "@/lib/realtime";
 import { inr, dateFmt } from "@/lib/format";
+import { getItemCategory } from "@/lib/order-utils";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Phone, MapPin, User, Package, BellRing } from "lucide-react";
@@ -177,11 +178,19 @@ export function NewOrderListener() {
                 </div>
                 <ul className="mt-2 space-y-1 text-sm">
                   {itemsList.map((i: any, idx: number) => (
-                    <li key={idx} className="flex justify-between gap-2">
-                      <span className="min-w-0 truncate">
-                        {i.name} × {i.qty_kg} kg
-                      </span>
-                      <span className="shrink-0 font-semibold">
+                    <li key={idx} className="flex justify-between items-start gap-2 border-b border-border/30 pb-1.5 last:border-0 last:pb-0">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium text-foreground flex items-center flex-wrap gap-1.5 text-xs">
+                          <span className="font-semibold">{i.name}</span>
+                          {getItemCategory(i) && (
+                            <span className="inline-block rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
+                              🏷 {getItemCategory(i)}
+                            </span>
+                          )}
+                          <span className="text-muted-foreground font-normal">× {i.qty_kg} kg</span>
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-semibold text-xs">
                         {inr((i.price || 0) * (i.qty_kg || 1))}
                       </span>
                     </li>

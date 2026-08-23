@@ -7,6 +7,8 @@ export interface CartItem {
   price_per_kg: number;
   image: string | null;
   qty_kg: number; // in 0.5 kg units
+  category_id?: string;
+  category_name?: string;
 }
 
 interface CartCtx {

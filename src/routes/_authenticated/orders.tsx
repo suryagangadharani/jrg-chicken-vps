@@ -8,6 +8,7 @@ import { realtime } from "@/lib/realtime";
 import { useRealtimeOrders } from "@/hooks/useRealtimeOrders";
 import { inr, dateFmt, statusLabel, statusColor } from "@/lib/format";
 import { Package } from "lucide-react";
+import { getItemCategory } from "@/lib/order-utils";
 
 const STEPS = ["placed", "confirmed", "preparing", "out_for_delivery", "delivered"];
 
@@ -104,6 +105,11 @@ function OrdersPage() {
                           <div className="min-w-0 flex-1">
                             <div className="font-medium text-foreground flex items-center flex-wrap gap-2">
                               <span>{i.name}</span>
+                              {getItemCategory(i) && (
+                                <span className="inline-block rounded-md bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
+                                  🏷 {getItemCategory(i)}
+                                </span>
+                              )}
                               <span className="text-muted-foreground font-normal">× {i.qty_kg} kg</span>
                             </div>
                           </div>

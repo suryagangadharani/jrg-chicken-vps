@@ -144,6 +144,7 @@ function ProductDetail() {
                         key={amt}
                         type="button"
                         onClick={() => {
+                          const catName = (p as any).categories?.name || (p as any).category_name;
                           add(
                             {
                               product_id: p.id,
@@ -151,6 +152,8 @@ function ProductDetail() {
                               slug: p.slug,
                               price_per_kg: pricePerKg,
                               image: p.images?.[0] ?? null,
+                              category_id: (p as any).category_id,
+                              category_name: catName,
                             },
                             qtyKg
                           );

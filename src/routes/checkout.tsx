@@ -227,6 +227,8 @@ function CheckoutPage() {
           name: i.name,
           qty_kg: i.qty_kg,
           price: i.price_per_kg,
+          category_id: i.category_id || null,
+          category_name: i.category_name || null,
         })),
         subtotal,
         delivery_fee: deliveryFee,

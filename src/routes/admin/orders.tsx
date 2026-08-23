@@ -10,20 +10,9 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 
-const STATUSES = ["placed", "confirmed", "preparing", "out_for_delivery", "delivered", "cancelled"];
+import { getItemCategory } from "@/lib/order-utils";
 
-function getItemCategory(item: any): string {
-  if (item?.category_name) return item.category_name;
-  if (item?.category) return item.category;
-  const name = String(item?.name || "").toLowerCase();
-  if (name.includes("skinless")) return "Skinless Chicken";
-  if (name.includes("skin") || name.includes("with skin")) return "Chicken With Skin";
-  if (name.includes("broiler")) return "Broiler Chicken";
-  if (name.includes("layer")) return "Layer Chicken";
-  if (name.includes("boneless")) return "Boneless Cut";
-  if (name.includes("drumstick") || name.includes("leg")) return "Special Cut";
-  return "Fresh Chicken";
-}
+const STATUSES = ["placed", "confirmed", "preparing", "out_for_delivery", "delivered", "cancelled"];
 
 export const Route = createFileRoute("/admin/orders")({
   ssr: false,
@@ -248,9 +237,11 @@ function AdminOrders() {
                       <div className="min-w-0 flex-1">
                         <div className="font-medium text-foreground flex items-center flex-wrap gap-2">
                           <span className="font-semibold">{i.name}</span>
-                          <span className="inline-block rounded-md bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
-                            🏷 {getItemCategory(i)}
-                          </span>
+                          {getItemCategory(i) && (
+                            <span className="inline-block rounded-md bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
+                              🏷 {getItemCategory(i)}
+                            </span>
+                          )}
                           <span className="text-muted-foreground font-normal">× {i.qty_kg} kg</span>
                         </div>
                       </div>

@@ -20,18 +20,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { SoundUnlockBanner } from "@/components/SoundUnlockBanner";
 
-function getItemCategory(item: any): string {
-  if (item?.category_name) return item.category_name;
-  if (item?.category) return item.category;
-  const name = String(item?.name || "").toLowerCase();
-  if (name.includes("skinless")) return "Skinless Chicken";
-  if (name.includes("skin") || name.includes("with skin")) return "Chicken With Skin";
-  if (name.includes("broiler")) return "Broiler Chicken";
-  if (name.includes("layer")) return "Layer Chicken";
-  if (name.includes("boneless")) return "Boneless Cut";
-  if (name.includes("drumstick") || name.includes("leg")) return "Special Cut";
-  return "Fresh Chicken";
-}
+import { getItemCategory } from "@/lib/order-utils";
 
 type StatusFilter = "all" | "placed" | "confirmed" | "preparing" | "out_for_delivery" | "delivered" | "cancelled";
 
@@ -353,9 +342,11 @@ function DeliveryDashboardPage() {
                         <div className="flex flex-col gap-0.5">
                           <span className="font-semibold text-foreground flex items-center gap-1.5 flex-wrap">
                             {item.name}
-                            <span className="inline-block rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
-                              🏷 {getItemCategory(item)}
-                            </span>
+                            {getItemCategory(item) && (
+                              <span className="inline-block rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
+                                🏷 {getItemCategory(item)}
+                              </span>
+                            )}
                           </span>
                           <span className="text-muted-foreground text-[11px]">Quantity: {item.qty_kg} kg</span>
                         </div>

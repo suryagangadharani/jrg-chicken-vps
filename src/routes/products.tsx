@@ -148,6 +148,7 @@ function ProductsPage() {
                               type="button"
                               onClick={(e) => {
                                 e.preventDefault();
+                                const catName = p.categories?.name || p.category_name;
                                 add(
                                   {
                                     product_id: p.id,
@@ -155,6 +156,8 @@ function ProductsPage() {
                                     slug: p.slug,
                                     price_per_kg: ppk,
                                     image: p.images?.[0] ?? null,
+                                    category_id: p.category_id,
+                                    category_name: catName,
                                   },
                                   qtyKg
                                 );

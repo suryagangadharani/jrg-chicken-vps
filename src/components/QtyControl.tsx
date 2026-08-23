@@ -10,6 +10,9 @@ interface Product {
   price_per_kg: number | string;
   images?: string[] | null;
   in_stock?: boolean;
+  category_id?: string;
+  category_name?: string;
+  categories?: { name?: string; slug?: string } | null;
 }
 
 export function QtyControl({ product, size = "sm", fullWidth = false }: { product: Product; size?: "sm" | "lg"; fullWidth?: boolean }) {
@@ -21,12 +24,24 @@ export function QtyControl({ product, size = "sm", fullWidth = false }: { produc
   }
 
   if (!inCart) {
+    const categoryName = product.category_name || product.categories?.name;
     return (
       <Button
         size={size}
         className={fullWidth ? "w-full bg-hero shadow-elegant" : ""}
         onClick={() => {
-          add({ product_id: product.id, name: product.name, slug: product.slug, price_per_kg: Number(product.price_per_kg), image: product.images?.[0] ?? null }, 1);
+          add(
+            {
+              product_id: product.id,
+              name: product.name,
+              slug: product.slug,
+              price_per_kg: Number(product.price_per_kg),
+              image: product.images?.[0] ?? null,
+              category_id: product.category_id,
+              category_name: categoryName,
+            },
+            1
+          );
           toast.success(`${product.name} added to cart`);
         }}
       >
