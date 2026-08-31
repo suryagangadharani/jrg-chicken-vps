@@ -8,7 +8,7 @@ import { apiClient } from "@/lib/api-client";
 import { realtime } from "@/lib/realtime";
 import { useRealtimeOrders } from "@/hooks/useRealtimeOrders";
 import { inr, dateFmt, statusLabel, statusColor } from "@/lib/format";
-import { Package, Star, RotateCcw } from "lucide-react";
+import { Package, Star, RotateCcw, Edit2 } from "lucide-react";
 import { getItemCategory } from "@/lib/order-utils";
 import { Button } from "@/components/ui/button";
 import { RateOrderModal } from "@/components/RateOrderModal";
@@ -27,9 +27,10 @@ function OrdersPage() {
   const navigate = useNavigate();
   const [orders, setOrders] = useState<any[]>([]);
   const [myReviews, setMyReviews] = useState<any[]>([]);
-  const [rateOrderModal, setRateOrderModal] = useState<{ open: boolean; order: any | null }>({
+  const [rateOrderModal, setRateOrderModal] = useState<{ open: boolean; order: any | null; existingReview?: any | null }>({
     open: false,
     order: null,
+    existingReview: null,
   });
 
   useRealtimeOrders();
@@ -50,14 +51,21 @@ function OrdersPage() {
     if (!user) return;
     loadData();
 
-    const unsubscribe = realtime.subscribe("ORDER_UPDATED", (updatedOrder) => {
+    const unsubOrder = realtime.subscribe("ORDER_UPDATED", (updatedOrder) => {
       if (updatedOrder && updatedOrder.user_id === user.id) {
         loadData();
       }
     });
 
+    const unsubData = realtime.subscribe("DATA_CHANGED", (payload) => {
+      if (payload?.entity === "reviews") {
+        loadData();
+      }
+    });
+
     return () => {
-      unsubscribe();
+      unsubOrder();
+      unsubData();
     };
   }, [user?.id]);
 
@@ -204,7 +212,10 @@ function OrdersPage() {
                     {isDelivered && review && (
                       <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/70 dark:border-amber-900/40 dark:bg-amber-950/30 p-3 text-xs">
                         <div className="flex items-center justify-between font-semibold text-amber-950 dark:text-amber-300">
-                          <span>Your Rating</span>
+                          <span className="flex items-center gap-1">
+                            <span>Your Rating</span>
+                            <span className="text-[10px] font-bold text-amber-700 dark:text-amber-400">({review.rating}★)</span>
+                          </span>
                           <div className="flex items-center gap-0.5">
                             {[1, 2, 3, 4, 5].map((star) => (
                               <Star
@@ -222,17 +233,28 @@ function OrdersPage() {
                       </div>
                     )}
 
-                    {/* ACTION BUTTONS: Rate Order & Order Again */}
+                    {/* ACTION BUTTONS: Rate Order, Edit Review & Order Again */}
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
-                      <div>
+                      <div className="flex items-center gap-2">
                         {isDelivered && !review && (
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => setRateOrderModal({ open: true, order: o })}
+                            onClick={() => setRateOrderModal({ open: true, order: o, existingReview: null })}
                             className="gap-1.5 font-bold border-amber-400/50 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-400 text-xs rounded-xl"
                           >
                             <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" /> Rate Order
+                          </Button>
+                        )}
+
+                        {isDelivered && review && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setRateOrderModal({ open: true, order: o, existingReview: review })}
+                            className="gap-1.5 font-bold border-border bg-background text-foreground hover:bg-secondary text-xs rounded-xl"
+                          >
+                            <Edit2 className="h-3.5 w-3.5 text-primary" /> Edit Review
                           </Button>
                         )}
                       </div>
@@ -256,13 +278,14 @@ function OrdersPage() {
         )}
       </main>
 
-      {/* Rate Order Modal */}
+      {/* Rate Order / Edit Review Modal */}
       {rateOrderModal.order && (
         <RateOrderModal
           isOpen={rateOrderModal.open}
           orderId={rateOrderModal.order.id}
           orderNumber={rateOrderModal.order.order_number}
-          onClose={() => setRateOrderModal({ open: false, order: null })}
+          existingReview={rateOrderModal.existingReview}
+          onClose={() => setRateOrderModal({ open: false, order: null, existingReview: null })}
           onSuccess={loadData}
         />
       )}

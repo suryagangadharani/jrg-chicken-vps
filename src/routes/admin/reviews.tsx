@@ -1,9 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { Star, MessageSquare, User, Phone, Mail, Package, Calendar } from "lucide-react";
+import { useEffect, useState, useCallback } from "react";
+import { Star, MessageSquare, User, Phone, Mail, Package, Calendar, Trash2, Loader2 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { realtime } from "@/lib/realtime";
 import { dateFmt } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/admin/reviews")({
   ssr: false,
@@ -19,8 +21,10 @@ function AdminReviewsPage() {
   });
   const [reviews, setReviews] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
+  const [deleting, setDeleting] = useState<boolean>(false);
 
-  const loadReviews = async (starFilter: string) => {
+  const loadReviews = useCallback(async (starFilter: string) => {
     setLoading(true);
     try {
       const res = await apiClient.reviews.getAdminReviews(starFilter);
@@ -31,11 +35,36 @@ function AdminReviewsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadReviews(filter);
-  }, [filter]);
+
+    const unsubscribe = realtime.subscribe("DATA_CHANGED", (payload) => {
+      if (payload?.entity === "reviews") {
+        loadReviews(filter);
+      }
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [filter, loadReviews]);
+
+  const handleDeleteReview = async () => {
+    if (!deleteTarget?.id) return;
+    setDeleting(true);
+    try {
+      await apiClient.reviews.deleteReview(deleteTarget.id);
+      toast.success("Review deleted successfully.");
+      setDeleteTarget(null);
+      loadReviews(filter);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to delete review.");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const counts = summary?.counts || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
 
@@ -156,9 +185,20 @@ function AdminReviewsPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1 rounded-full border border-amber-300/60 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/40 dark:text-amber-300">
-                    <span>{rev.rating}</span>
-                    <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-1 rounded-full border border-amber-300/60 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/40 dark:text-amber-300">
+                      <span>{rev.rating}</span>
+                      <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                    </div>
+
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setDeleteTarget(rev)}
+                      className="h-8 gap-1 rounded-xl text-xs font-semibold text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Delete
+                    </Button>
                   </div>
                 </div>
 
@@ -189,6 +229,42 @@ function AdminReviewsPage() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="relative w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-200">
+            <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-destructive/10 text-destructive">
+              <Trash2 className="h-6 w-6" />
+            </div>
+            <div className="text-center">
+              <h3 className="font-bold text-lg text-foreground">Delete this review?</h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                This review will be permanently removed from customer orders, home page stats, and admin lists.
+              </p>
+            </div>
+            <div className="flex gap-3 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteTarget(null)}
+                className="flex-1 rounded-xl"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={deleting}
+                onClick={handleDeleteReview}
+                className="flex-1 rounded-xl"
+              >
+                {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Delete Review"}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
     </div>

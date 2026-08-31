@@ -162,8 +162,10 @@ export async function migrateReviewsTable() {
         id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
         order_id UUID UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
         user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+        user_name TEXT NOT NULL DEFAULT 'Customer',
         rating INT NOT NULL CHECK (rating >= 1 AND rating <= 5),
         review_text TEXT,
+        comment TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
@@ -179,34 +181,45 @@ export async function migrateReviewsTable() {
     console.warn("Notice adding order_id column:", e?.message);
   }
 
-  // 3. Explicitly add review_text column
+  // 3. Explicitly add user_name column with default
   try {
-    await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS review_text TEXT;`);
+    await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS user_name TEXT DEFAULT 'Customer';`);
+    await pool.query(`UPDATE reviews SET user_name = 'Customer' WHERE user_name IS NULL OR TRIM(user_name) = '';`);
   } catch (e: any) {
-    console.warn("Notice adding review_text column:", e?.message);
+    console.warn("Notice adding user_name column:", e?.message);
   }
 
-  // 4. Explicitly add updated_at column
+  // 4. Explicitly add review_text and comment columns
+  try {
+    await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS review_text TEXT;`);
+    await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS comment TEXT;`);
+  } catch (e: any) {
+    console.warn("Notice adding review_text/comment columns:", e?.message);
+  }
+
+  // 5. Explicitly add updated_at column
   try {
     await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();`);
   } catch (e: any) {
     console.warn("Notice adding updated_at column:", e?.message);
   }
 
-  // 5. Migrate historical data from 'comment' to 'review_text' if 'comment' column exists
+  // 6. Synchronize review_text and comment columns
   try {
     await pool.query(`
-      DO $$ BEGIN
-        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='reviews' AND column_name='comment') THEN
-          UPDATE reviews SET review_text = comment WHERE (review_text IS NULL OR review_text = '') AND comment IS NOT NULL AND comment != '';
-        END IF;
-      END $$;
+      UPDATE reviews 
+      SET review_text = comment 
+      WHERE (review_text IS NULL OR review_text = '') AND comment IS NOT NULL AND comment != '';
+
+      UPDATE reviews 
+      SET comment = review_text 
+      WHERE (comment IS NULL OR comment = '') AND review_text IS NOT NULL AND review_text != '';
     `);
   } catch (e: any) {
-    console.warn("Notice copying comment to review_text:", e?.message);
+    console.warn("Notice syncing review_text and comment:", e?.message);
   }
 
-  // 6. Clean up duplicate non-null order_id records if any before applying UNIQUE constraint
+  // 7. Clean up duplicate non-null order_id records if any before applying UNIQUE constraint
   try {
     await pool.query(`
       DELETE FROM reviews a USING reviews b
@@ -216,7 +229,7 @@ export async function migrateReviewsTable() {
     console.warn("Notice deduplicating reviews:", e?.message);
   }
 
-  // 7. Add UNIQUE constraint on order_id
+  // 8. Add UNIQUE constraint on order_id
   try {
     await pool.query(`
       DO $$ BEGIN
@@ -232,7 +245,7 @@ export async function migrateReviewsTable() {
     console.warn("Notice adding unique constraint on order_id:", e?.message);
   }
 
-  // 8. Add Indexes
+  // 9. Add Indexes
   try {
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_reviews_order ON reviews(order_id);`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_reviews_user ON reviews(user_id);`);

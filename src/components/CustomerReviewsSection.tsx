@@ -1,6 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Star, MessageSquare, X } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { realtime } from "@/lib/realtime";
 import { Button } from "@/components/ui/button";
 
 interface ReviewSummary {
@@ -23,21 +24,32 @@ export function CustomerReviewsSection() {
   const [loading, setLoading] = useState<boolean>(true);
   const [showAllModalOpen, setShowAllModalOpen] = useState<boolean>(false);
 
-  useEffect(() => {
-    async function fetchReviews() {
-      try {
-        const data = await apiClient.reviews.getPublicReviews();
-        setSummary(data.summary);
-        setReviews(Array.isArray(data.reviews) ? data.reviews : []);
-      } catch {
-        setSummary(null);
-        setReviews([]);
-      } finally {
-        setLoading(false);
-      }
+  const fetchReviews = useCallback(async () => {
+    try {
+      const data = await apiClient.reviews.getPublicReviews();
+      setSummary(data.summary);
+      setReviews(Array.isArray(data.reviews) ? data.reviews : []);
+    } catch {
+      setSummary(null);
+      setReviews([]);
+    } finally {
+      setLoading(false);
     }
-    fetchReviews();
   }, []);
+
+  useEffect(() => {
+    fetchReviews();
+
+    const unsubscribe = realtime.subscribe("DATA_CHANGED", (payload) => {
+      if (payload?.entity === "reviews") {
+        fetchReviews();
+      }
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [fetchReviews]);
 
   if (loading) {
     return (

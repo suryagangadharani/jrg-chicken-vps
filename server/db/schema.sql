@@ -185,8 +185,10 @@ CREATE TABLE IF NOT EXISTS reviews (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     order_id UUID UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
     user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+    user_name TEXT NOT NULL DEFAULT 'Customer',
     rating INT NOT NULL CHECK (rating >= 1 AND rating <= 5),
     review_text TEXT,
+    comment TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

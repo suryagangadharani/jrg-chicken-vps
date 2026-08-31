@@ -1899,29 +1899,44 @@ app.post("/api/reviews", requireAuth, async (req: AuthenticatedRequest, res) => 
       }
     }
 
+    // Fetch user profile for non-NULL user_name
+    let userName = "Customer";
+    try {
+      const profileRes = await query("SELECT full_name, email FROM profiles WHERE id = $1", [userId]);
+      const profile = profileRes.rows[0];
+      userName =
+        (profile?.full_name && profile.full_name.trim()) ||
+        (profile?.email && profile.email.trim()) ||
+        req.user?.full_name ||
+        req.user?.email ||
+        "Customer";
+    } catch {}
+
     const cleanReviewText = review_text && typeof review_text === "string" ? review_text.trim() : null;
 
     let result;
     try {
       result = await query(
-        `INSERT INTO reviews (order_id, user_id, rating, review_text)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id, order_id, user_id, rating, review_text, created_at, updated_at`,
-        [order_id, userId, ratingNum, cleanReviewText]
+        `INSERT INTO reviews (order_id, user_id, user_name, rating, review_text, comment, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $5, NOW(), NOW())
+         RETURNING id, order_id, user_id, user_name, rating, review_text, comment, created_at, updated_at`,
+        [order_id, userId, userName, ratingNum, cleanReviewText]
       );
     } catch (insertErr: any) {
       if (insertErr?.message?.includes("order_id") || insertErr?.message?.includes("column")) {
         await migrateReviewsTable();
         result = await query(
-          `INSERT INTO reviews (order_id, user_id, rating, review_text)
-           VALUES ($1, $2, $3, $4)
-           RETURNING id, order_id, user_id, rating, review_text, created_at, updated_at`,
-          [order_id, userId, ratingNum, cleanReviewText]
+          `INSERT INTO reviews (order_id, user_id, user_name, rating, review_text, comment, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $5, NOW(), NOW())
+           RETURNING id, order_id, user_id, user_name, rating, review_text, comment, created_at, updated_at`,
+          [order_id, userId, userName, ratingNum, cleanReviewText]
         );
       } else {
         throw insertErr;
       }
     }
+
+    broadcastRealtimeEvent("DATA_CHANGED", { entity: "reviews", action: "created", order_id });
 
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
@@ -1929,6 +1944,71 @@ app.post("/api/reviews", requireAuth, async (req: AuthenticatedRequest, res) => 
       return res.status(400).json({ error: "You have already submitted a review for this order." });
     }
     res.status(500).json({ error: err.message || "Failed to submit review." });
+  }
+});
+
+// Edit a Review (Customer)
+app.put("/api/reviews/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = req.user!.id;
+    const { rating, review_text } = req.body;
+    const ratingNum = parseInt(rating, 10);
+    if (isNaN(ratingNum) || ratingNum < 1 || ratingNum > 5) {
+      return res.status(400).json({ error: "Please select a rating between 1 and 5 stars." });
+    }
+
+    const reviewRes = await query("SELECT * FROM reviews WHERE id = $1", [req.params.id]);
+    if (reviewRes.rows.length === 0) {
+      return res.status(404).json({ error: "Review not found." });
+    }
+    const review = reviewRes.rows[0];
+    if (review.user_id !== userId && req.user!.role !== "admin") {
+      return res.status(403).json({ error: "You can only edit your own reviews." });
+    }
+
+    const cleanReviewText = review_text && typeof review_text === "string" ? review_text.trim() : null;
+
+    const result = await query(
+      `UPDATE reviews
+       SET rating = $1,
+           review_text = $2,
+           comment = $2,
+           updated_at = NOW()
+       WHERE id = $3
+       RETURNING id, order_id, user_id, user_name, rating, review_text, comment, created_at, updated_at`,
+      [ratingNum, cleanReviewText, req.params.id]
+    );
+
+    broadcastRealtimeEvent("DATA_CHANGED", { entity: "reviews", action: "updated", id: req.params.id });
+
+    res.json(result.rows[0]);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Failed to update review." });
+  }
+});
+
+// Delete a Review (Customer or Admin)
+app.delete("/api/reviews/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = req.user!.id;
+    const isAdmin = req.user!.role === "admin";
+
+    const reviewRes = await query("SELECT * FROM reviews WHERE id = $1", [req.params.id]);
+    if (reviewRes.rows.length === 0) {
+      return res.status(404).json({ error: "Review not found." });
+    }
+    const review = reviewRes.rows[0];
+    if (review.user_id !== userId && !isAdmin) {
+      return res.status(403).json({ error: "You can only delete your own reviews." });
+    }
+
+    await query("DELETE FROM reviews WHERE id = $1", [req.params.id]);
+
+    broadcastRealtimeEvent("DATA_CHANGED", { entity: "reviews", action: "deleted", id: req.params.id });
+
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Failed to delete review." });
   }
 });
 

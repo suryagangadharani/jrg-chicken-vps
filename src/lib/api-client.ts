@@ -420,6 +420,17 @@ export const apiClient = {
         body: JSON.stringify(data),
       });
     },
+    async updateReview(id: string, data: { rating: number; review_text?: string }) {
+      return request<any>(`/api/reviews/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(data),
+      });
+    },
+    async deleteReview(id: string) {
+      return request<{ success: boolean }>(`/api/reviews/${id}`, {
+        method: "DELETE",
+      });
+    },
     async getMyReviews() {
       return request<any[]>("/api/reviews/my-reviews");
     },
