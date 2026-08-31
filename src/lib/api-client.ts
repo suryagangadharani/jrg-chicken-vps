@@ -296,7 +296,7 @@ export const apiClient = {
         method: "DELETE",
       });
     },
-    async updateStoreStatus(data: { manualLunchBreak?: boolean; manualStoreClosed?: boolean } | boolean) {
+    async updateStoreStatus(data: { manualLunchBreak?: boolean; manualStoreClosed?: boolean; storeOrderingEnabled?: boolean } | boolean) {
       const bodyObj = typeof data === "boolean" ? { manualLunchBreak: data } : data;
       return request<any>("/api/admin/store-status", {
         method: "PUT",
@@ -411,6 +411,39 @@ export const apiClient = {
         method: "PUT",
         body: JSON.stringify({ manualLunchBreak }),
       });
+    },
+  },
+  reviews: {
+    async submitReview(data: { order_id: string; rating: number; review_text?: string }) {
+      return request<any>("/api/reviews", {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+    },
+    async getMyReviews() {
+      return request<any[]>("/api/reviews/my-reviews");
+    },
+    async getPublicReviews() {
+      return request<{
+        summary: {
+          totalReviews: number;
+          averageRating: number;
+          counts: Record<number, number>;
+          percentages: Record<number, number>;
+        };
+        reviews: any[];
+      }>("/api/reviews/public");
+    },
+    async getAdminReviews(ratingFilter?: string) {
+      const q = ratingFilter && ratingFilter !== "all" ? `?rating=${ratingFilter}` : "";
+      return request<{
+        summary: {
+          totalReviews: number;
+          averageRating: number;
+          counts: Record<number, number>;
+        };
+        reviews: any[];
+      }>(`/api/admin/reviews${q}`);
     },
   },
 };

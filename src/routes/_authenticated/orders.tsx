@@ -1,14 +1,18 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { useAuth } from "@/hooks/useAuth";
+import { useCart } from "@/lib/cart-context";
 import { apiClient } from "@/lib/api-client";
 import { realtime } from "@/lib/realtime";
 import { useRealtimeOrders } from "@/hooks/useRealtimeOrders";
 import { inr, dateFmt, statusLabel, statusColor } from "@/lib/format";
-import { Package } from "lucide-react";
+import { Package, Star, RotateCcw } from "lucide-react";
 import { getItemCategory } from "@/lib/order-utils";
+import { Button } from "@/components/ui/button";
+import { RateOrderModal } from "@/components/RateOrderModal";
+import { toast } from "sonner";
 
 const STEPS = ["placed", "confirmed", "preparing", "out_for_delivery", "delivered"];
 
@@ -19,25 +23,36 @@ export const Route = createFileRoute("/_authenticated/orders")({
 
 function OrdersPage() {
   const { user } = useAuth();
+  const cart = useCart();
+  const navigate = useNavigate();
   const [orders, setOrders] = useState<any[]>([]);
+  const [myReviews, setMyReviews] = useState<any[]>([]);
+  const [rateOrderModal, setRateOrderModal] = useState<{ open: boolean; order: any | null }>({
+    open: false,
+    order: null,
+  });
 
   useRealtimeOrders();
 
+  const loadData = async () => {
+    if (!user) return;
+    try {
+      const [ordersData, reviewsData] = await Promise.all([
+        apiClient.orders.getMyOrders(),
+        apiClient.reviews.getMyReviews().catch(() => []),
+      ]);
+      setOrders(Array.isArray(ordersData) ? ordersData : []);
+      setMyReviews(Array.isArray(reviewsData) ? reviewsData : []);
+    } catch {}
+  };
+
   useEffect(() => {
     if (!user) return;
-
-    const loadOrders = async () => {
-      try {
-        const data = await apiClient.orders.getMyOrders();
-        setOrders(Array.isArray(data) ? data : []);
-      } catch {}
-    };
-
-    loadOrders();
+    loadData();
 
     const unsubscribe = realtime.subscribe("ORDER_UPDATED", (updatedOrder) => {
       if (updatedOrder && updatedOrder.user_id === user.id) {
-        loadOrders();
+        loadData();
       }
     });
 
@@ -45,6 +60,53 @@ function OrdersPage() {
       unsubscribe();
     };
   }, [user?.id]);
+
+  const handleOrderAgain = async (order: any) => {
+    try {
+      const products = await apiClient.products.getAll();
+      const orderItems = Array.isArray(order.items) ? order.items : [];
+
+      let addedCount = 0;
+      let skippedCount = 0;
+
+      for (const item of orderItems) {
+        const matchedProd = products.find(
+          (p: any) =>
+            (item.product_id && p.id === item.product_id) ||
+            (item.slug && p.slug === item.slug) ||
+            p.name?.toLowerCase() === item.name?.toLowerCase()
+        );
+
+        if (!matchedProd || matchedProd.in_stock === false) {
+          toast.error(`"${item.name}" is currently unavailable or out of stock and was skipped.`);
+          skippedCount++;
+        } else {
+          cart.add(
+            {
+              product_id: matchedProd.id,
+              name: matchedProd.name,
+              slug: matchedProd.slug,
+              price_per_kg: Number(matchedProd.price_per_kg),
+              image: (matchedProd.images && matchedProd.images[0]) || null,
+              category_id: matchedProd.category_id,
+              category_name: matchedProd.category_name,
+            },
+            item.qty_kg || 1
+          );
+          addedCount++;
+        }
+      }
+
+      if (addedCount > 0) {
+        toast.success(`${addedCount} item(s) added to cart. Please review your order below.`);
+        navigate({ to: "/cart" });
+      } else if (skippedCount > 0) {
+        toast.error("None of the items from this previous order are currently available.");
+      }
+    } catch (err: any) {
+      toast.error("Failed to re-order items. Please try again.");
+    }
+  };
 
   return (
     <div className="min-h-screen bg-background">
@@ -64,6 +126,9 @@ function OrdersPage() {
             {orders.map((o) => {
               const stepIdx = STEPS.indexOf(o.status);
               const cancelled = o.status === "cancelled";
+              const isDelivered = o.status === "delivered";
+              const review = myReviews.find((r) => r.order_id === o.id);
+
               return (
                 <div key={o.id} className="rounded-2xl border border-border bg-card p-5 shadow-card">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -134,6 +199,55 @@ function OrdersPage() {
                     <div className="text-xs text-muted-foreground">
                       Payment: {o.payment_method === "cod" ? "Cash on Delivery" : "Online"}
                     </div>
+
+                    {/* REVIEW DISPLAY SECTION */}
+                    {isDelivered && review && (
+                      <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/70 dark:border-amber-900/40 dark:bg-amber-950/30 p-3 text-xs">
+                        <div className="flex items-center justify-between font-semibold text-amber-950 dark:text-amber-300">
+                          <span>Your Rating</span>
+                          <div className="flex items-center gap-0.5">
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <Star
+                                key={star}
+                                className={`h-3.5 w-3.5 ${
+                                  star <= review.rating ? "fill-amber-400 text-amber-400" : "text-muted-foreground/30"
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                        {review.review_text && (
+                          <p className="mt-1 text-muted-foreground italic">&ldquo;{review.review_text}&rdquo;</p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* ACTION BUTTONS: Rate Order & Order Again */}
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+                      <div>
+                        {isDelivered && !review && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setRateOrderModal({ open: true, order: o })}
+                            className="gap-1.5 font-bold border-amber-400/50 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-400 text-xs rounded-xl"
+                          >
+                            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" /> Rate Order
+                          </Button>
+                        )}
+                      </div>
+
+                      {(isDelivered || o.status === "confirmed" || o.status === "placed") && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleOrderAgain(o)}
+                          className="gap-1.5 font-bold border-primary/40 text-primary hover:bg-primary/10 text-xs rounded-xl ml-auto"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> Order Again
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -141,6 +255,18 @@ function OrdersPage() {
           </div>
         )}
       </main>
+
+      {/* Rate Order Modal */}
+      {rateOrderModal.order && (
+        <RateOrderModal
+          isOpen={rateOrderModal.open}
+          orderId={rateOrderModal.order.id}
+          orderNumber={rateOrderModal.order.order_number}
+          onClose={() => setRateOrderModal({ open: false, order: null })}
+          onSuccess={loadData}
+        />
+      )}
+
       <Footer />
     </div>
   );

@@ -38,6 +38,7 @@ interface MemoryRole {
 
 const memoryProfiles: MemoryProfile[] = [];
 const memoryRoles: MemoryRole[] = [];
+const memoryReviews: any[] = [];
 
 export async function query(text: string, params: any[] = []): Promise<{ rows: any[]; rowCount: number }> {
   if (!useInMemory) {
@@ -119,6 +120,34 @@ export async function query(text: string, params: any[] = []): Promise<{ rows: a
     return { rows: [], rowCount: 0 };
   }
 
+  // 6. REVIEWS support in Memory DB
+  if (sql.includes("FROM reviews")) {
+    let result = [...memoryReviews];
+    if (sql.includes("WHERE order_id =")) {
+      result = result.filter((r) => r.order_id === params[0]);
+    } else if (sql.includes("WHERE user_id =")) {
+      result = result.filter((r) => r.user_id === params[0]);
+    } else if (sql.includes("WHERE rating =")) {
+      result = result.filter((r) => r.rating === Number(params[0]));
+    }
+    return { rows: result, rowCount: result.length };
+  }
+
+  if (sql.includes("INSERT INTO reviews")) {
+    const id = `rev_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const newRev = {
+      id,
+      order_id: params[0],
+      user_id: params[1],
+      rating: params[2],
+      review_text: params[3],
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    memoryReviews.push(newRev);
+    return { rows: [newRev], rowCount: 1 };
+  }
+
   return { rows: [], rowCount: 0 };
 }
 
@@ -166,6 +195,15 @@ export async function initDatabase() {
           ALTER TABLE banners ADD COLUMN IF NOT EXISTS subtitle TEXT;
           ALTER TABLE banners ADD COLUMN IF NOT EXISTS button_text TEXT;
           ALTER TABLE notification_tokens ALTER COLUMN user_id DROP NOT NULL;
+
+          -- Migrate/ensure reviews table columns
+          ALTER TABLE reviews ADD COLUMN IF NOT EXISTS order_id UUID REFERENCES orders(id) ON DELETE CASCADE;
+          ALTER TABLE reviews ADD COLUMN IF NOT EXISTS review_text TEXT;
+          ALTER TABLE reviews ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+          DO $$ BEGIN
+            ALTER TABLE reviews ADD CONSTRAINT reviews_order_id_key UNIQUE (order_id);
+          EXCEPTION WHEN others THEN null;
+          END $$;
 
           -- Clean up duplicate address records per user
           DELETE FROM addresses a USING addresses b

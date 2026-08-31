@@ -13,6 +13,7 @@ class RealtimeClient {
     this.listeners.set("ORDER_UPDATED", new Set());
     this.listeners.set("DATA_CHANGED", new Set());
     this.listeners.set("NOTIFICATION_CREATED", new Set());
+    this.listeners.set("STORE_STATUS_UPDATED", new Set());
   }
 
   public connect() {
@@ -61,7 +62,10 @@ class RealtimeClient {
     }
   }
 
-  public subscribe(event: "ORDER_CREATED" | "ORDER_UPDATED" | "DATA_CHANGED" | "NOTIFICATION_CREATED", callback: EventCallback) {
+  public subscribe(
+    event: "ORDER_CREATED" | "ORDER_UPDATED" | "DATA_CHANGED" | "NOTIFICATION_CREATED" | "STORE_STATUS_UPDATED",
+    callback: EventCallback
+  ) {
     this.connect();
     const set = this.listeners.get(event);
     if (set) {

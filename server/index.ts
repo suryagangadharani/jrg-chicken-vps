@@ -1849,6 +1849,195 @@ app.delete("/api/admin/users/:id", requireAdmin, async (req, res) => {
 });
 
 // ----------------------------------------------------
+// CUSTOMER REVIEWS API ENDPOINTS
+// ----------------------------------------------------
+
+// Submit a Review (Customer)
+app.post("/api/reviews", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = req.user!.id;
+    const { order_id, rating, review_text } = req.body;
+
+    if (!order_id) {
+      return res.status(400).json({ error: "Order ID is required." });
+    }
+    const ratingNum = parseInt(rating, 10);
+    if (isNaN(ratingNum) || ratingNum < 1 || ratingNum > 5) {
+      return res.status(400).json({ error: "Please select a rating between 1 and 5 stars." });
+    }
+
+    // Verify order existence and ownership
+    const orderRes = await query("SELECT * FROM orders WHERE id = $1", [order_id]);
+    if (orderRes.rows.length === 0) {
+      return res.status(404).json({ error: "Order not found." });
+    }
+    const order = orderRes.rows[0];
+    if (order.user_id !== userId) {
+      return res.status(403).json({ error: "You can only review your own orders." });
+    }
+
+    // Verify order is delivered
+    if (order.status !== "delivered") {
+      return res.status(400).json({ error: "Only delivered orders can be rated." });
+    }
+
+    // Verify review does not already exist
+    const existingReview = await query("SELECT id FROM reviews WHERE order_id = $1", [order_id]);
+    if (existingReview.rows.length > 0) {
+      return res.status(400).json({ error: "You have already submitted a review for this order." });
+    }
+
+    const cleanReviewText = review_text && typeof review_text === "string" ? review_text.trim() : null;
+
+    const result = await query(
+      `INSERT INTO reviews (order_id, user_id, rating, review_text)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, order_id, user_id, rating, review_text, created_at, updated_at`,
+      [order_id, userId, ratingNum, cleanReviewText]
+    );
+
+    res.status(201).json(result.rows[0]);
+  } catch (err: any) {
+    if (err.code === "23505") {
+      return res.status(400).json({ error: "You have already submitted a review for this order." });
+    }
+    res.status(500).json({ error: err.message || "Failed to submit review." });
+  }
+});
+
+// Get My Submitted Reviews (Customer)
+app.get("/api/reviews/my-reviews", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = req.user!.id;
+    const result = await query(
+      `SELECT id, order_id, rating, review_text, created_at
+       FROM reviews
+       WHERE user_id = $1
+       ORDER BY created_at DESC`,
+      [userId]
+    );
+    res.json(result.rows);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Failed to load your reviews." });
+  }
+});
+
+// Get Public Customer Reviews (Public - Privacy Enforced)
+app.get("/api/reviews/public", async (_req, res) => {
+  try {
+    const reviewsRes = await query(
+      `SELECT id, rating, review_text, created_at
+       FROM reviews
+       ORDER BY created_at DESC`
+    );
+
+    const reviews = reviewsRes.rows;
+    const totalReviews = reviews.length;
+
+    let totalRatingSum = 0;
+    const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+
+    reviews.forEach((r: any) => {
+      const star = Number(r.rating) || 0;
+      if (star >= 1 && star <= 5) {
+        counts[star] = (counts[star] || 0) + 1;
+        totalRatingSum += star;
+      }
+    });
+
+    const averageRating = totalReviews > 0 ? +(totalRatingSum / totalReviews).toFixed(1) : 0;
+
+    const percentages: Record<number, number> = {
+      1: totalReviews > 0 ? Math.round((counts[1] / totalReviews) * 100) : 0,
+      2: totalReviews > 0 ? Math.round((counts[2] / totalReviews) * 100) : 0,
+      3: totalReviews > 0 ? Math.round((counts[3] / totalReviews) * 100) : 0,
+      4: totalReviews > 0 ? Math.round((counts[4] / totalReviews) * 100) : 0,
+      5: totalReviews > 0 ? Math.round((counts[5] / totalReviews) * 100) : 0,
+    };
+
+    // Return strictly anonymous data: rating, review_text, created_at ONLY
+    res.json({
+      summary: {
+        totalReviews,
+        averageRating,
+        counts,
+        percentages,
+      },
+      reviews: reviews.map((r: any) => ({
+        id: r.id,
+        rating: r.rating,
+        review_text: r.review_text,
+        created_at: r.created_at,
+      })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Failed to load public reviews." });
+  }
+});
+
+// Get Admin Reviews List (Admin Auth Required)
+app.get("/api/admin/reviews", requireAdmin, async (req, res) => {
+  try {
+    const starFilter = req.query.rating ? String(req.query.rating).trim() : "all";
+
+    const allReviewsRes = await query(`SELECT id, rating FROM reviews`);
+    const allRevs = allReviewsRes.rows;
+    const totalReviews = allRevs.length;
+    let totalRatingSum = 0;
+    const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+
+    allRevs.forEach((r: any) => {
+      const star = Number(r.rating) || 0;
+      if (star >= 1 && star <= 5) {
+        counts[star] = (counts[star] || 0) + 1;
+        totalRatingSum += star;
+      }
+    });
+
+    const averageRating = totalReviews > 0 ? +(totalRatingSum / totalReviews).toFixed(1) : 0;
+
+    let sql = `
+      SELECT 
+        r.id,
+        r.order_id,
+        r.rating,
+        r.review_text,
+        r.created_at,
+        o.order_number,
+        o.items,
+        o.created_at as order_created_at,
+        COALESCE(p.full_name, o.customer_name) as customer_name,
+        COALESCE(p.phone, o.customer_phone) as customer_phone,
+        COALESCE(p.email, o.customer_email) as customer_email
+      FROM reviews r
+      LEFT JOIN orders o ON r.order_id = o.id
+      LEFT JOIN profiles p ON r.user_id = p.id
+    `;
+    const params: any[] = [];
+
+    if (starFilter !== "all" && !isNaN(parseInt(starFilter, 10))) {
+      sql += ` WHERE r.rating = $1`;
+      params.push(parseInt(starFilter, 10));
+    }
+
+    sql += ` ORDER BY r.created_at DESC`;
+
+    const detailRes = await query(sql, params);
+
+    res.json({
+      summary: {
+        totalReviews,
+        averageRating,
+        counts,
+      },
+      reviews: detailRes.rows,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Failed to load admin reviews." });
+  }
+});
+
+// ----------------------------------------------------
 // FILE UPLOADS
 // ----------------------------------------------------
 app.post("/api/admin/uploads", requireAdmin, upload.single("file"), (req, res) => {

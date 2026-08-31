@@ -1,7 +1,7 @@
 import { createFileRoute, Link, Outlet, redirect, useLocation } from "@tanstack/react-router";
 import { useState } from "react";
 import { apiClient } from "@/lib/api-client";
-import { LayoutDashboard, Package, ShoppingBag, Users, LogOut, Home, Menu, X, Tag, Bike, Image as ImageIcon, FolderTree } from "lucide-react";
+import { LayoutDashboard, Package, ShoppingBag, Users, LogOut, Home, Menu, X, Tag, Bike, Image as ImageIcon, FolderTree, Star } from "lucide-react";
 import { NotificationCenter } from "@/components/NotificationCenter";
 
 export const Route = createFileRoute("/admin")({
@@ -23,6 +23,7 @@ const NAV = [
   { to: "/admin/orders", label: "Orders", icon: ShoppingBag },
   { to: "/admin/delivery-boys", label: "Delivery", icon: Bike },
   { to: "/admin/promos", label: "Promos", icon: Tag },
+  { to: "/admin/reviews", label: "Reviews", icon: Star },
   { to: "/admin/users", label: "Users", icon: Users },
 ];
 

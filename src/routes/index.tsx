@@ -5,6 +5,7 @@ import { ArrowRight, Truck, Shield, Award, MessageSquare } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { AdTicker } from "@/components/AdTicker";
+import { CustomerReviewsSection } from "@/components/CustomerReviewsSection";
 import { Button } from "@/components/ui/button";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/hooks/useAuth";
@@ -53,7 +54,7 @@ function Home() {
   }, [user]);
 
   useEffect(() => {
-    apiClient.visits.record(undefined, "/").catch(() => {});
+    apiClient.visits.record("/").catch(() => {});
   }, []);
   const { data: categories = [] } = useQuery({
     queryKey: ["categories"],
@@ -251,6 +252,8 @@ function Home() {
           ))}
         </div>
       </section>
+
+      <CustomerReviewsSection />
 
       <Footer />
     </div>
