@@ -11,7 +11,7 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-import { query, initDatabase } from "./db/index.js";
+import { query, initDatabase, migrateReviewsTable } from "./db/index.js";
 import {
   authenticateToken,
   requireAuth,
@@ -1881,20 +1881,47 @@ app.post("/api/reviews", requireAuth, async (req: AuthenticatedRequest, res) => 
       return res.status(400).json({ error: "Only delivered orders can be rated." });
     }
 
-    // Verify review does not already exist
-    const existingReview = await query("SELECT id FROM reviews WHERE order_id = $1", [order_id]);
-    if (existingReview.rows.length > 0) {
-      return res.status(400).json({ error: "You have already submitted a review for this order." });
+    // Check existing review (with auto-migration fallback)
+    try {
+      const existingReview = await query("SELECT id FROM reviews WHERE order_id = $1", [order_id]);
+      if (existingReview.rows.length > 0) {
+        return res.status(400).json({ error: "You have already submitted a review for this order." });
+      }
+    } catch (err: any) {
+      if (err?.message?.includes("order_id") || err?.message?.includes("column")) {
+        await migrateReviewsTable();
+        const existingReview = await query("SELECT id FROM reviews WHERE order_id = $1", [order_id]);
+        if (existingReview.rows.length > 0) {
+          return res.status(400).json({ error: "You have already submitted a review for this order." });
+        }
+      } else {
+        throw err;
+      }
     }
 
     const cleanReviewText = review_text && typeof review_text === "string" ? review_text.trim() : null;
 
-    const result = await query(
-      `INSERT INTO reviews (order_id, user_id, rating, review_text)
-       VALUES ($1, $2, $3, $4)
-       RETURNING id, order_id, user_id, rating, review_text, created_at, updated_at`,
-      [order_id, userId, ratingNum, cleanReviewText]
-    );
+    let result;
+    try {
+      result = await query(
+        `INSERT INTO reviews (order_id, user_id, rating, review_text)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, order_id, user_id, rating, review_text, created_at, updated_at`,
+        [order_id, userId, ratingNum, cleanReviewText]
+      );
+    } catch (insertErr: any) {
+      if (insertErr?.message?.includes("order_id") || insertErr?.message?.includes("column")) {
+        await migrateReviewsTable();
+        result = await query(
+          `INSERT INTO reviews (order_id, user_id, rating, review_text)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id, order_id, user_id, rating, review_text, created_at, updated_at`,
+          [order_id, userId, ratingNum, cleanReviewText]
+        );
+      } else {
+        throw insertErr;
+      }
+    }
 
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
@@ -1909,13 +1936,29 @@ app.post("/api/reviews", requireAuth, async (req: AuthenticatedRequest, res) => 
 app.get("/api/reviews/my-reviews", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.user!.id;
-    const result = await query(
-      `SELECT id, order_id, rating, review_text, created_at
-       FROM reviews
-       WHERE user_id = $1
-       ORDER BY created_at DESC`,
-      [userId]
-    );
+    let result;
+    try {
+      result = await query(
+        `SELECT id, order_id, rating, COALESCE(review_text, comment) AS review_text, created_at
+         FROM reviews
+         WHERE user_id = $1
+         ORDER BY created_at DESC`,
+        [userId]
+      );
+    } catch (dbErr: any) {
+      if (dbErr?.message?.includes("order_id") || dbErr?.message?.includes("column")) {
+        await migrateReviewsTable();
+        result = await query(
+          `SELECT id, order_id, rating, COALESCE(review_text, comment) AS review_text, created_at
+           FROM reviews
+           WHERE user_id = $1
+           ORDER BY created_at DESC`,
+          [userId]
+        );
+      } else {
+        throw dbErr;
+      }
+    }
     res.json(result.rows);
   } catch (err: any) {
     res.status(500).json({ error: err.message || "Failed to load your reviews." });
@@ -1925,11 +1968,21 @@ app.get("/api/reviews/my-reviews", requireAuth, async (req: AuthenticatedRequest
 // Get Public Customer Reviews (Public - Privacy Enforced)
 app.get("/api/reviews/public", async (_req, res) => {
   try {
-    const reviewsRes = await query(
-      `SELECT id, rating, review_text, created_at
-       FROM reviews
-       ORDER BY created_at DESC`
-    );
+    let reviewsRes;
+    try {
+      reviewsRes = await query(
+        `SELECT id, rating, COALESCE(review_text, comment) AS review_text, created_at
+         FROM reviews
+         ORDER BY created_at DESC`
+      );
+    } catch (dbErr: any) {
+      await migrateReviewsTable();
+      reviewsRes = await query(
+        `SELECT id, rating, COALESCE(review_text, comment) AS review_text, created_at
+         FROM reviews
+         ORDER BY created_at DESC`
+      );
+    }
 
     const reviews = reviewsRes.rows;
     const totalReviews = reviews.length;
@@ -1980,6 +2033,10 @@ app.get("/api/admin/reviews", requireAdmin, async (req, res) => {
   try {
     const starFilter = req.query.rating ? String(req.query.rating).trim() : "all";
 
+    try {
+      await migrateReviewsTable();
+    } catch {}
+
     const allReviewsRes = await query(`SELECT id, rating FROM reviews`);
     const allRevs = allReviewsRes.rows;
     const totalReviews = allRevs.length;
@@ -2001,7 +2058,7 @@ app.get("/api/admin/reviews", requireAdmin, async (req, res) => {
         r.id,
         r.order_id,
         r.rating,
-        r.review_text,
+        COALESCE(r.review_text, r.comment) AS review_text,
         r.created_at,
         o.order_number,
         o.items,

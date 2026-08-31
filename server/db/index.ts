@@ -151,17 +151,123 @@ export async function query(text: string, params: any[] = []): Promise<{ rows: a
   return { rows: [], rowCount: 0 };
 }
 
+export async function migrateReviewsTable() {
+  if (useInMemory) return;
+  console.log("🛠 Verifying PostgreSQL 'reviews' table schema and order_id column...");
+
+  // 1. Create table if missing
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS reviews (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        order_id UUID UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+        user_id UUID REFERENCES profiles(id) ON DELETE CASCADE,
+        rating INT NOT NULL CHECK (rating >= 1 AND rating <= 5),
+        review_text TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+  } catch (e: any) {
+    console.warn("Notice creating reviews table:", e?.message);
+  }
+
+  // 2. Explicitly add order_id column if table already existed without order_id
+  try {
+    await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS order_id UUID REFERENCES orders(id) ON DELETE CASCADE;`);
+  } catch (e: any) {
+    console.warn("Notice adding order_id column:", e?.message);
+  }
+
+  // 3. Explicitly add review_text column
+  try {
+    await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS review_text TEXT;`);
+  } catch (e: any) {
+    console.warn("Notice adding review_text column:", e?.message);
+  }
+
+  // 4. Explicitly add updated_at column
+  try {
+    await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();`);
+  } catch (e: any) {
+    console.warn("Notice adding updated_at column:", e?.message);
+  }
+
+  // 5. Migrate historical data from 'comment' to 'review_text' if 'comment' column exists
+  try {
+    await pool.query(`
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='reviews' AND column_name='comment') THEN
+          UPDATE reviews SET review_text = comment WHERE (review_text IS NULL OR review_text = '') AND comment IS NOT NULL AND comment != '';
+        END IF;
+      END $$;
+    `);
+  } catch (e: any) {
+    console.warn("Notice copying comment to review_text:", e?.message);
+  }
+
+  // 6. Clean up duplicate non-null order_id records if any before applying UNIQUE constraint
+  try {
+    await pool.query(`
+      DELETE FROM reviews a USING reviews b
+      WHERE a.id < b.id AND a.order_id IS NOT NULL AND a.order_id = b.order_id;
+    `);
+  } catch (e: any) {
+    console.warn("Notice deduplicating reviews:", e?.message);
+  }
+
+  // 7. Add UNIQUE constraint on order_id
+  try {
+    await pool.query(`
+      DO $$ BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conname = 'reviews_order_id_key'
+        ) THEN
+          ALTER TABLE reviews ADD CONSTRAINT reviews_order_id_key UNIQUE (order_id);
+        END IF;
+      EXCEPTION WHEN others THEN null;
+      END $$;
+    `);
+  } catch (e: any) {
+    console.warn("Notice adding unique constraint on order_id:", e?.message);
+  }
+
+  // 8. Add Indexes
+  try {
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_reviews_order ON reviews(order_id);`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_reviews_user ON reviews(user_id);`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_reviews_rating ON reviews(rating);`);
+  } catch (e: any) {
+    console.warn("Notice creating review indexes:", e?.message);
+  }
+
+  console.log("✅ Reviews table schema verification & migration completed.");
+}
+
 export async function initDatabase() {
   try {
     console.log("Initializing PostgreSQL database...");
     const schemaPath = path.join(__dirname, "schema.sql");
     if (fs.existsSync(schemaPath)) {
       const sql = fs.readFileSync(schemaPath, "utf8");
-      await pool.query(sql);
+      try {
+        await pool.query(sql);
+      } catch (e: any) {
+        console.warn("Schema init notice:", e?.message);
+      }
+
+      // Execute each migration independently to ensure isolated success
       try {
         await pool.query("DO $$ BEGIN ALTER TYPE app_role ADD VALUE 'delivery_boy'; EXCEPTION WHEN duplicate_object THEN null; WHEN others THEN null; END $$;");
+      } catch {}
+      try {
         await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_boy_id UUID REFERENCES profiles(id) ON DELETE SET NULL;");
+      } catch {}
+      try {
         await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount NUMERIC(10,2) NOT NULL DEFAULT 0;");
+      } catch {}
+
+      try {
         await pool.query(`
           CREATE TABLE IF NOT EXISTS order_assignments (
               id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -171,7 +277,11 @@ export async function initDatabase() {
               assigned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
               completed_at TIMESTAMPTZ
           );
+        `);
+      } catch {}
 
+      try {
+        await pool.query(`
           CREATE TABLE IF NOT EXISTS website_visits (
               id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
               session_id TEXT NOT NULL,
@@ -179,33 +289,41 @@ export async function initDatabase() {
               created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
           );
           CREATE INDEX IF NOT EXISTS idx_website_visits_created ON website_visits(created_at);
+        `);
+      } catch {}
 
+      try {
+        await pool.query(`
           CREATE TABLE IF NOT EXISTS notification_events (
               event_key TEXT PRIMARY KEY,
               created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
           );
+        `);
+      } catch {}
 
+      try {
+        await pool.query(`
           CREATE TABLE IF NOT EXISTS store_settings (
               key TEXT PRIMARY KEY,
               value JSONB NOT NULL,
               updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
           );
+        `);
+      } catch {}
 
-          ALTER TABLE categories ADD COLUMN IF NOT EXISTS image_url TEXT;
-          ALTER TABLE banners ADD COLUMN IF NOT EXISTS subtitle TEXT;
-          ALTER TABLE banners ADD COLUMN IF NOT EXISTS button_text TEXT;
-          ALTER TABLE notification_tokens ALTER COLUMN user_id DROP NOT NULL;
+      try {
+        await pool.query("ALTER TABLE categories ADD COLUMN IF NOT EXISTS image_url TEXT;");
+        await pool.query("ALTER TABLE banners ADD COLUMN IF NOT EXISTS subtitle TEXT;");
+        await pool.query("ALTER TABLE banners ADD COLUMN IF NOT EXISTS button_text TEXT;");
+        await pool.query("ALTER TABLE notification_tokens ALTER COLUMN user_id DROP NOT NULL;");
+      } catch {}
 
-          -- Migrate/ensure reviews table columns
-          ALTER TABLE reviews ADD COLUMN IF NOT EXISTS order_id UUID REFERENCES orders(id) ON DELETE CASCADE;
-          ALTER TABLE reviews ADD COLUMN IF NOT EXISTS review_text TEXT;
-          ALTER TABLE reviews ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
-          DO $$ BEGIN
-            ALTER TABLE reviews ADD CONSTRAINT reviews_order_id_key UNIQUE (order_id);
-          EXCEPTION WHEN others THEN null;
-          END $$;
+      // Dedicated, isolated migration for reviews table
+      await migrateReviewsTable();
 
-          -- Clean up duplicate address records per user
+      try {
+        // Clean up duplicate address records per user
+        await pool.query(`
           DELETE FROM addresses a USING addresses b
           WHERE a.id < b.id 
             AND a.user_id = b.user_id 
@@ -213,29 +331,12 @@ export async function initDatabase() {
             AND LOWER(TRIM(COALESCE(a.line2, ''))) = LOWER(TRIM(COALESCE(b.line2, ''))) 
             AND LOWER(TRIM(a.city)) = LOWER(TRIM(b.city)) 
             AND TRIM(a.pincode) = TRIM(b.pincode);
+        `);
 
-          -- Clean up duplicate user roles
+        // Clean up duplicate user roles
+        await pool.query(`
           DELETE FROM user_roles a USING user_roles b 
           WHERE a.id < b.id AND a.user_id = b.user_id AND a.role = b.role;
-
-          -- Safely deduplicate duplicate profile records by email if present
-          DO $$ 
-          DECLARE
-            r RECORD;
-            keeper_id UUID;
-            dup RECORD;
-          BEGIN
-            FOR r IN SELECT LOWER(email) as email, COUNT(*) FROM profiles WHERE email IS NOT NULL AND email != '' GROUP BY LOWER(email) HAVING COUNT(*) > 1 LOOP
-              SELECT id INTO keeper_id FROM profiles WHERE LOWER(email) = r.email ORDER BY created_at ASC LIMIT 1;
-              FOR dup IN SELECT id FROM profiles WHERE LOWER(email) = r.email AND id != keeper_id LOOP
-                UPDATE orders SET user_id = keeper_id WHERE user_id = dup.id;
-                UPDATE addresses SET user_id = keeper_id WHERE user_id = dup.id;
-                UPDATE notifications SET user_id = keeper_id WHERE user_id = dup.id;
-                DELETE FROM user_roles WHERE user_id = dup.id;
-                DELETE FROM profiles WHERE id = dup.id;
-              END LOOP;
-            END LOOP;
-          END $$;
         `);
       } catch (e: any) {
         console.warn("Auto-migration notice:", e?.message);
