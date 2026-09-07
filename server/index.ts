@@ -8,6 +8,7 @@ import multer from "multer";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import dotenv from "dotenv";
+import { WebSocketServer, WebSocket } from "ws";
 
 dotenv.config();
 
@@ -92,7 +93,10 @@ wss.on("connection", (ws) => {
   ws.on("error", (err) => console.error("WebSocket error:", err));
 });
 
-export function broadcastRealtimeEvent(type: "ORDER_CREATED" | "ORDER_UPDATED" | "DATA_CHANGED", payload: any) {
+export function broadcastRealtimeEvent(
+  type: "ORDER_CREATED" | "ORDER_UPDATED" | "DATA_CHANGED" | "NOTIFICATION_CREATED" | "STORE_STATUS_UPDATED",
+  payload: any
+) {
   const message = JSON.stringify({ type, payload, timestamp: new Date().toISOString() });
   connectedClients.forEach((client) => {
     if (client.readyState === WebSocket.OPEN) {
@@ -2366,7 +2370,8 @@ if (fs.existsSync(distDir)) {
 }
 
 // Start Server and Database
-server.listen(PORT, "0.0.0.0", async () => {
+const listenPort = typeof PORT === "number" ? PORT : parseInt(String(PORT), 10);
+server.listen(listenPort, "0.0.0.0", async () => {
   console.log(`====================================================`);
   console.log(`JRG Chicken API & Realtime Server running on 0.0.0.0:${PORT}`);
   console.log(`Health Check: http://localhost:${PORT}/api/health`);

@@ -45,7 +45,7 @@ export async function query(text: string, params: any[] = []): Promise<{ rows: a
   if (!useInMemory) {
     try {
       const res = await pool.query(text, params);
-      return res;
+      return { rows: res.rows, rowCount: res.rowCount ?? 0 };
     } catch (error: any) {
       if (error?.code === "ECONNREFUSED" || error?.message?.includes("connect ECONNREFUSED")) {
         console.warn("⚠️ PostgreSQL database unreachable at 127.0.0.1:5432. Active fallback to in-memory database engine.");
