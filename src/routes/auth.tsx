@@ -349,10 +349,99 @@ function PasswordInput({ id, value, onChange, placeholder }: any) {
   );
 }
 
+function ForgotPasswordModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const [email, setEmail] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) return toast.error("Please enter your registered email address.");
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(cleanEmail)) return toast.error("Please enter a valid email address format.");
+
+    setLoading(true);
+    try {
+      const res = await apiClient.auth.forgotPassword(cleanEmail);
+      setLoading(false);
+      setSubmitted(true);
+      toast.success(res.message || "If an account exists with this email address, a password reset link has been sent.");
+    } catch (err: any) {
+      setLoading(false);
+      toast.error(err?.message || "Failed to request password reset.");
+    }
+  };
+
+  const handleClose = () => {
+    setSubmitted(false);
+    setEmail("");
+    onOpenChange(false);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleClose}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="text-xl font-bold text-center font-display">Forgot Password?</DialogTitle>
+        </DialogHeader>
+        {!submitted ? (
+          <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+            <p className="text-xs text-muted-foreground text-center">
+              Enter the email address associated with your JRG Chicken account and we&apos;ll send you a password reset link.
+            </p>
+            <div>
+              <Label htmlFor="fp-email">Email address *</Label>
+              <Input
+                id="fp-email"
+                type="email"
+                required
+                placeholder="customer@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+            <Button type="submit" disabled={loading} className="w-full bg-hero shadow-elegant py-5 font-semibold">
+              {loading ? "Sending..." : "Send Reset Link"}
+            </Button>
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={handleClose}
+                className="text-xs text-muted-foreground hover:text-foreground font-medium underline"
+              >
+                Back to Sign In
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="space-y-4 pt-2 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 dark:bg-emerald-950 dark:text-emerald-400">
+              <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <p className="text-sm font-medium text-foreground">
+              If an account exists with this email address, a password reset link has been sent.
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Please check your email inbox and spam folder. The link will expire in 60 minutes.
+            </p>
+            <Button type="button" onClick={handleClose} className="w-full bg-hero shadow-elegant">
+              Back to Sign In
+            </Button>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function SignIn() {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [forgotOpen, setForgotOpen] = useState(false);
   const nav = useNavigate();
   const { refetchUser } = useAuth();
 
@@ -385,31 +474,43 @@ function SignIn() {
   };
 
   return (
-    <form onSubmit={submit} className="space-y-3">
-      <div>
-        <Label htmlFor="si-identifier">Mobile number or Email</Label>
-        <Input
-          id="si-identifier"
-          type="text"
-          required
-          value={identifier}
-          onChange={(e) => setIdentifier(e.target.value)}
-          placeholder="Mobile or email address"
-        />
-      </div>
-      <div>
-        <Label htmlFor="si-pass">Password</Label>
-        <PasswordInput
-          id="si-pass"
-          value={password}
-          onChange={(e: any) => setPassword(e.target.value)}
-          placeholder="Your password"
-        />
-      </div>
-      <Button type="submit" disabled={loading} className="w-full bg-hero shadow-elegant" size="lg">
-        {loading ? "Signing in…" : "Sign in"}
-      </Button>
-    </form>
+    <>
+      <form onSubmit={submit} className="space-y-3">
+        <div>
+          <Label htmlFor="si-identifier">Mobile number or Email</Label>
+          <Input
+            id="si-identifier"
+            type="text"
+            required
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
+            placeholder="Mobile or email address"
+          />
+        </div>
+        <div>
+          <Label htmlFor="si-pass">Password</Label>
+          <PasswordInput
+            id="si-pass"
+            value={password}
+            onChange={(e: any) => setPassword(e.target.value)}
+            placeholder="Your password"
+          />
+        </div>
+        <div className="flex justify-end pt-0.5">
+          <button
+            type="button"
+            onClick={() => setForgotOpen(true)}
+            className="text-xs font-medium text-primary hover:underline focus:outline-none"
+          >
+            Forgot password?
+          </button>
+        </div>
+        <Button type="submit" disabled={loading} className="w-full bg-hero shadow-elegant" size="lg">
+          {loading ? "Signing in…" : "Sign in"}
+        </Button>
+      </form>
+      <ForgotPasswordModal open={forgotOpen} onOpenChange={setForgotOpen} />
+    </>
   );
 }
 

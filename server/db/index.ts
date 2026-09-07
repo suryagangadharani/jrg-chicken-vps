@@ -39,6 +39,7 @@ interface MemoryRole {
 const memoryProfiles: MemoryProfile[] = [];
 const memoryRoles: MemoryRole[] = [];
 const memoryReviews: any[] = [];
+const memoryPasswordResetTokens: any[] = [];
 
 export async function query(text: string, params: any[] = []): Promise<{ rows: any[]; rowCount: number }> {
   if (!useInMemory) {
@@ -59,32 +60,17 @@ export async function query(text: string, params: any[] = []): Promise<{ rows: a
   const sql = text.trim();
 
   // 1. COUNT profiles
-  if (sql.includes("COUNT(*)") && sql.includes("profiles")) {
+  if (sql.trim().toLowerCase().startsWith("select count(*)") && sql.includes("profiles")) {
     return { rows: [{ count: memoryProfiles.length.toString() }], rowCount: 1 };
   }
 
-  // 2. SELECT profiles (login / lookup / me)
-  if (sql.includes("FROM profiles")) {
-    if (params.length > 0) {
-      const matched = memoryProfiles.filter((p) => {
-        return params.some((param) => {
-          if (!param) return false;
-          const val = String(param).toLowerCase();
-          return p.email.toLowerCase() === val || (p.phone && p.phone === val) || p.id === param;
-        });
-      });
-
-      const rows = matched.map((p) => {
-        const roleObj = memoryRoles.find((r) => r.user_id === p.id);
-        return { ...p, role: roleObj ? roleObj.role : "customer" };
-      });
-      return { rows, rowCount: rows.length };
-    }
-    const rows = memoryProfiles.map((p) => {
-      const roleObj = memoryRoles.find((r) => r.user_id === p.id);
-      return { ...p, role: roleObj ? roleObj.role : "customer" };
-    });
-    return { rows, rowCount: rows.length };
+  // UPDATE profiles SET password_hash
+  if (sql.includes("UPDATE profiles SET password_hash")) {
+    const newHash = params[0];
+    const userId = params[1];
+    const prof = memoryProfiles.find((p) => p.id === userId);
+    if (prof) prof.password_hash = newHash;
+    return { rows: prof ? [prof] : [], rowCount: prof ? 1 : 0 };
   }
 
   // 3. INSERT INTO profiles
@@ -105,7 +91,12 @@ export async function query(text: string, params: any[] = []): Promise<{ rows: a
   if (sql.includes("INSERT INTO user_roles")) {
     const id = `role_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const user_id = params[0];
-    const role = params[1] || "customer";
+    let role = params[1];
+    if (!role) {
+      if (sql.includes("'delivery_boy'")) role = "delivery_boy";
+      else if (sql.includes("'admin'")) role = "admin";
+      else role = "customer";
+    }
 
     const newRole: MemoryRole = { id, user_id, role };
     memoryRoles.push(newRole);
@@ -114,9 +105,44 @@ export async function query(text: string, params: any[] = []): Promise<{ rows: a
 
   // 5. DELETE FROM profiles (cleanup)
   if (sql.includes("DELETE FROM profiles")) {
-    const targetEmail = params[0];
-    const idx = memoryProfiles.findIndex((p) => p.email === targetEmail);
+    const targetEmailOrId = params[0];
+    const idx = memoryProfiles.findIndex((p) => p.email === targetEmailOrId || p.id === targetEmailOrId);
     if (idx !== -1) memoryProfiles.splice(idx, 1);
+    return { rows: [], rowCount: 0 };
+  }
+
+  // 2. SELECT profiles (login / lookup / me)
+  if (sql.includes("FROM profiles") && !sql.startsWith("DELETE") && !sql.startsWith("INSERT") && !sql.startsWith("UPDATE")) {
+    if (params.length > 0) {
+      const matched = memoryProfiles.filter((p) => {
+        return params.some((param) => {
+          if (!param) return false;
+          const val = String(param).toLowerCase();
+          return p.email.toLowerCase() === val || (p.phone && p.phone === val) || p.id === param;
+        });
+      });
+
+      const rows = matched.map((p) => {
+        const roleObj = memoryRoles.find((r) => r.user_id === p.id);
+        return { ...p, role: roleObj ? roleObj.role : "customer" };
+      }).sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+      return { rows, rowCount: rows.length };
+    }
+    const rows = memoryProfiles.map((p) => {
+      const roleObj = memoryRoles.find((r) => r.user_id === p.id);
+      return { ...p, role: roleObj ? roleObj.role : "customer" };
+    }).sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+    return { rows, rowCount: rows.length };
+  }
+
+  // 5b. DELETE FROM user_roles
+  if (sql.includes("DELETE FROM user_roles")) {
+    const targetUserId = params[0];
+    for (let i = memoryRoles.length - 1; i >= 0; i--) {
+      if (memoryRoles[i].user_id === targetUserId) {
+        memoryRoles.splice(i, 1);
+      }
+    }
     return { rows: [], rowCount: 0 };
   }
 
@@ -146,6 +172,45 @@ export async function query(text: string, params: any[] = []): Promise<{ rows: a
     };
     memoryReviews.push(newRev);
     return { rows: [newRev], rowCount: 1 };
+  }
+
+  // 7. PASSWORD RESET TOKENS support in Memory DB
+  if (sql.includes("INSERT INTO password_reset_tokens")) {
+    const id = `token_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const user_id = params[0];
+    const token_hash = params[1];
+    const expires_at = params[2];
+    const newToken = { id, user_id, token_hash, expires_at, used_at: null, created_at: new Date().toISOString() };
+    memoryPasswordResetTokens.push(newToken);
+    return { rows: [newToken], rowCount: 1 };
+  }
+
+  if (sql.includes("UPDATE password_reset_tokens")) {
+    if (sql.includes("WHERE id =")) {
+      const tokenId = params[0];
+      const found = memoryPasswordResetTokens.find((t) => t.id === tokenId);
+      if (found) found.used_at = new Date().toISOString();
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("WHERE user_id =")) {
+      const userId = params[0];
+      const excludeId = params.length > 1 ? params[1] : null;
+      for (const t of memoryPasswordResetTokens) {
+        if (t.user_id === userId && t.id !== excludeId && !t.used_at) {
+          t.used_at = new Date().toISOString();
+        }
+      }
+      return { rows: [], rowCount: 1 };
+    }
+  }
+
+  if (sql.includes("FROM password_reset_tokens")) {
+    const tokenHash = params[0];
+    let matched = memoryPasswordResetTokens.filter((t) => t.token_hash === tokenHash);
+    if (sql.includes("used_at IS NULL")) {
+      matched = matched.filter((t) => !t.used_at);
+    }
+    return { rows: matched, rowCount: matched.length };
   }
 
   return { rows: [], rowCount: 0 };
@@ -330,6 +395,23 @@ export async function initDatabase() {
         await pool.query("ALTER TABLE banners ADD COLUMN IF NOT EXISTS button_text TEXT;");
         await pool.query("ALTER TABLE notification_tokens ALTER COLUMN user_id DROP NOT NULL;");
       } catch {}
+
+      try {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS password_reset_tokens (
+              id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+              user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+              token_hash TEXT NOT NULL,
+              expires_at TIMESTAMPTZ NOT NULL,
+              used_at TIMESTAMPTZ,
+              created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+          CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user ON password_reset_tokens(user_id);
+          CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_hash ON password_reset_tokens(token_hash);
+        `);
+      } catch (e: any) {
+        console.warn("Notice creating password_reset_tokens table:", e?.message);
+      }
 
       // Dedicated, isolated migration for reviews table
       await migrateReviewsTable();

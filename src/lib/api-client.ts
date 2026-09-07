@@ -84,6 +84,21 @@ export const apiClient = {
         return null;
       }
     },
+    async forgotPassword(email: string) {
+      return request<{ message: string }>("/api/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      });
+    },
+    async verifyResetToken(token: string) {
+      return request<{ valid: boolean; error?: string }>(`/api/auth/verify-reset-token?token=${encodeURIComponent(token)}`);
+    },
+    async resetPassword(data: { token: string; password: string }) {
+      return request<{ success: boolean; message: string }>("/api/auth/reset-password", {
+        method: "POST",
+        body: JSON.stringify(data),
+      });
+    },
   },
   products: {
     async getAll() {

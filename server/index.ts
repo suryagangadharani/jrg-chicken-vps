@@ -6,11 +6,12 @@ import express from "express";
 import cors from "cors";
 import multer from "multer";
 import bcrypt from "bcryptjs";
-import { WebSocketServer, WebSocket } from "ws";
+import crypto from "node:crypto";
 import dotenv from "dotenv";
 
 dotenv.config();
 
+import { sendPasswordResetEmail } from "./email.js";
 import { query, initDatabase, migrateReviewsTable } from "./db/index.js";
 import {
   authenticateToken,
@@ -304,6 +305,168 @@ app.post("/api/auth/login", async (req, res) => {
 
 app.post("/api/auth/logout", (_req, res) => {
   res.json({ success: true });
+});
+
+// ----------------------------------------------------
+// FORGOT & RESET PASSWORD SYSTEM
+// ----------------------------------------------------
+const resetRateLimits = new Map<string, { count: number; resetAt: number }>();
+
+function checkResetRateLimit(key: string, maxRequests = 5, windowMs = 15 * 60 * 1000): boolean {
+  const now = Date.now();
+  const record = resetRateLimits.get(key);
+
+  if (!record || now > record.resetAt) {
+    resetRateLimits.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+
+  if (record.count >= maxRequests) {
+    return false;
+  }
+
+  record.count += 1;
+  return true;
+}
+
+app.post("/api/auth/forgot-password", async (req, res) => {
+  try {
+    const { email } = req.body;
+    if (!email || typeof email !== "string" || !email.trim()) {
+      return res.status(400).json({ error: "Please enter a valid email address." });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(cleanEmail)) {
+      return res.status(400).json({ error: "Please enter a valid email address format." });
+    }
+
+    const clientIp = req.ip || req.socket.remoteAddress || "unknown_ip";
+    if (!checkResetRateLimit(`ip_${clientIp}`) || !checkResetRateLimit(`email_${cleanEmail}`)) {
+      return res.status(429).json({ error: "Too many password reset requests. Please try again in 15 minutes." });
+    }
+
+    const genericSuccess = {
+      message: "If an account exists with this email address, a password reset link has been sent.",
+    };
+
+    const userRes = await query("SELECT id, email, full_name FROM profiles WHERE email = $1 LIMIT 1", [cleanEmail]);
+
+    if (userRes.rows.length === 0) {
+      return res.json(genericSuccess);
+    }
+
+    const user = userRes.rows[0];
+
+    // Invalidate any previous active tokens for this user
+    await query("UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL", [user.id]);
+
+    // Cryptographically secure 32-byte raw token
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    // Store only SHA-256 hash in DB
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+    await query(
+      `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`,
+      [user.id, tokenHash, expiresAt]
+    );
+
+    sendPasswordResetEmail(user.email, rawToken).catch((err) => {
+      console.error("Failed to send password reset email:", err);
+    });
+
+    return res.json(genericSuccess);
+  } catch (err: any) {
+    console.error("Forgot password error:", err);
+    return res.status(500).json({ error: "An unexpected error occurred. Please try again later." });
+  }
+});
+
+app.get("/api/auth/verify-reset-token", async (req, res) => {
+  try {
+    const token = req.query.token as string;
+    if (!token) {
+      return res.status(400).json({ valid: false, error: "Reset token is required." });
+    }
+
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    const tokenRes = await query(
+      `SELECT id, user_id, expires_at, used_at FROM password_reset_tokens WHERE token_hash = $1 LIMIT 1`,
+      [tokenHash]
+    );
+
+    if (tokenRes.rows.length === 0) {
+      return res.status(400).json({ valid: false, error: "This password reset link is invalid or has expired." });
+    }
+
+    const tokenRecord = tokenRes.rows[0];
+
+    if (tokenRecord.used_at) {
+      return res.status(400).json({ valid: false, error: "This password reset link has already been used." });
+    }
+
+    if (new Date(tokenRecord.expires_at).getTime() < Date.now()) {
+      return res.status(400).json({ valid: false, error: "This password reset link has expired. Please request a new link." });
+    }
+
+    return res.json({ valid: true });
+  } catch (err: any) {
+    console.error("Verify reset token error:", err);
+    return res.status(500).json({ valid: false, error: "Failed to verify reset token." });
+  }
+});
+
+app.post("/api/auth/reset-password", async (req, res) => {
+  try {
+    const { token, password } = req.body;
+    if (!token || typeof token !== "string") {
+      return res.status(400).json({ error: "Reset token is required." });
+    }
+    if (!password || typeof password !== "string" || password.length < 6) {
+      return res.status(400).json({ error: "Password must be at least 6 characters long." });
+    }
+
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    const tokenRes = await query(
+      `SELECT id, user_id, expires_at, used_at FROM password_reset_tokens WHERE token_hash = $1 LIMIT 1`,
+      [tokenHash]
+    );
+
+    if (tokenRes.rows.length === 0) {
+      return res.status(400).json({ error: "This password reset link is invalid or has expired. Please request a new password reset link." });
+    }
+
+    const tokenRecord = tokenRes.rows[0];
+
+    if (tokenRecord.used_at) {
+      return res.status(400).json({ error: "This password reset link has already been used. Please request a new link." });
+    }
+
+    if (new Date(tokenRecord.expires_at).getTime() < Date.now()) {
+      return res.status(400).json({ error: "This password reset link has expired. Please request a new password reset link." });
+    }
+
+    const password_hash = await bcrypt.hash(password, 10);
+
+    // Update user profile password
+    await query(`UPDATE profiles SET password_hash = $1, updated_at = NOW() WHERE id = $2`, [password_hash, tokenRecord.user_id]);
+
+    // Mark current token as used
+    await query(`UPDATE password_reset_tokens SET used_at = NOW() WHERE id = $1`, [tokenRecord.id]);
+
+    // Invalidate any other active reset tokens for this user
+    await query(`UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND id != $2 AND used_at IS NULL`, [
+      tokenRecord.user_id,
+      tokenRecord.id,
+    ]);
+
+    return res.json({ success: true, message: "Password updated successfully. You can now sign in with your new password." });
+  } catch (err: any) {
+    console.error("Reset password error:", err);
+    return res.status(500).json({ error: "Failed to reset password. Please try again." });
+  }
 });
 
 app.get("/api/auth/me", async (req: AuthenticatedRequest, res) => {
@@ -1775,14 +1938,17 @@ app.get("/api/admin/stats", requireAdmin, async (_req, res) => {
 app.get("/api/admin/users", requireAdmin, async (_req, res) => {
   try {
     const result = await query(
-      `SELECT DISTINCT ON (p.id) p.id, p.email, p.full_name, p.phone, p.created_at,
-              COALESCE(
-                (SELECT r.role::text FROM user_roles r WHERE r.user_id = p.id ORDER BY CASE r.role::text WHEN 'admin' THEN 1 WHEN 'delivery_boy' THEN 2 ELSE 3 END LIMIT 1),
-                'customer'
-              ) as role,
-              (SELECT COUNT(*)::int FROM orders o WHERE o.user_id = p.id) as orders_count
-       FROM profiles p 
-       ORDER BY p.id, p.created_at DESC`
+      `SELECT * FROM (
+        SELECT DISTINCT ON (p.id) p.id, p.email, p.full_name, p.phone, p.created_at,
+                COALESCE(
+                  (SELECT r.role::text FROM user_roles r WHERE r.user_id = p.id ORDER BY CASE r.role::text WHEN 'admin' THEN 1 WHEN 'delivery_boy' THEN 2 ELSE 3 END LIMIT 1),
+                  'customer'
+                ) as role,
+                (SELECT COUNT(*)::int FROM orders o WHERE o.user_id = p.id) as orders_count
+         FROM profiles p 
+         ORDER BY p.id, p.created_at DESC
+       ) users_sub
+       ORDER BY created_at DESC`
     );
     res.json(result.rows);
   } catch (err: any) {
