@@ -1,3 +1,4 @@
+import { googleIdentity } from "./google-login.js";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
@@ -167,51 +168,14 @@ app.post("/api/auth/register", async (req, res) => {
 // GOOGLE OAUTH AUTHENTICATION
 // ----------------------------------------------------
 app.post("/api/auth/google", async (req, res) => {
+  const audience = process.env.VITE_GOOGLE_CLIENT_ID?.trim();
+  if (!audience) return res.status(503).json({ error: "Google sign-in is unavailable." });
+  const identity = await googleIdentity(req.body?.credential, audience).catch(() => null);
+  if (!identity) {
+    return res.status(401).json({ error: "Google sign-in could not be verified. Please use email or phone." });
+  }
+  const { email: cleanEmail, name: full_name } = identity;
   try {
-    let { credential, access_token, email, full_name, phone } = req.body;
-
-    // Decode Google ID Token if passed as credential
-    if (credential) {
-      try {
-        const parts = credential.split(".");
-        if (parts.length === 3) {
-          const payloadJson = Buffer.from(parts[1], "base64").toString("utf-8");
-          const payload = JSON.parse(payloadJson);
-          if (payload.email) {
-            email = payload.email;
-            full_name = full_name || payload.name || `${payload.given_name || ""} ${payload.family_name || ""}`.trim();
-          }
-        }
-      } catch (e) {
-        console.warn("Failed to parse Google ID token credential:", e);
-      }
-    }
-
-    // Fetch user profile from Google UserInfo endpoint if access_token is provided
-    if (!email && access_token) {
-      try {
-        const googleRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-          headers: { Authorization: `Bearer ${access_token}` },
-        });
-        if (googleRes.ok) {
-          const googleUser = await googleRes.json();
-          if (googleUser.email) {
-            email = googleUser.email;
-            full_name = full_name || googleUser.name || `${googleUser.given_name || ""} ${googleUser.family_name || ""}`.trim();
-          }
-        }
-      } catch (e) {
-        console.warn("Failed to fetch Google userinfo:", e);
-      }
-    }
-
-    if (!email) {
-      return res.status(400).json({ error: "Could not retrieve Google account email. Please try again." });
-    }
-
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanPhone = (phone || "").replace(/\D/g, "").slice(-10);
-
     // Check if user already exists
     const existing = await query(
       `SELECT p.id, p.email, p.full_name, p.phone, p.created_at,
@@ -236,13 +200,13 @@ app.post("/api/auth/google", async (req, res) => {
     const totalProfiles = parseInt(countRes.rows[0].count, 10);
     const role = totalProfiles === 0 ? "admin" : "customer";
 
-    const randomPassword = await bcrypt.hash(`google_${Date.now()}_${Math.random()}`, 10);
+    const randomPassword = await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 10);
 
     const profileRes = await query(
       `INSERT INTO profiles (email, password_hash, full_name, phone) 
        VALUES ($1, $2, $3, $4) 
        RETURNING id, email, full_name, phone, created_at`,
-      [cleanEmail, randomPassword, full_name || cleanEmail.split("@")[0], cleanPhone]
+      [cleanEmail, randomPassword, full_name, null]
     );
 
     const newUser = profileRes.rows[0];

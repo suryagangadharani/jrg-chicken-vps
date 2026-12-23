@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
@@ -37,197 +37,77 @@ const normalizePhone = (raw: string) => {
   return digits;
 };
 
-function GoogleIcon(props: React.SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 24 24" width="20" height="20" {...props}>
-      <path
-        fill="#4285F4"
-        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-      />
-      <path
-        fill="#EA4335"
-        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-      />
-    </svg>
-  );
-}
+function GoogleAuthButton() {
+  const container = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState("Loading Google sign-in…");
 
-function GoogleAuthButton({ label = "Continue with Google" }: { label?: string }) {
-  const [loading, setLoading] = useState(false);
-  const [promptOpen, setPromptOpen] = useState(false);
-  const [email, setEmail] = useState("");
-  const [fullName, setFullName] = useState("");
-
-  const nav = useNavigate();
-  const { refetchUser } = useAuth();
-
-  const handleGoogleTokenSuccess = async (data: { credential?: string; access_token?: string; email?: string; full_name?: string }) => {
-    setLoading(true);
-    try {
-      const res = await apiClient.auth.googleLogin(data);
-      await refetchUser();
-      setLoading(false);
-      setPromptOpen(false);
-
-      const user = res.user;
-      if (user?.role === "admin") {
-        toast.success("🎉 Welcome Admin! Account authenticated with Google.");
-        window.location.href = "/admin";
-      } else if (user?.role === "delivery_boy") {
-        toast.success(`Welcome ${user?.full_name || "Delivery Partner"}! 🚴`);
-        window.location.href = "/delivery";
-      } else {
-        toast.success(`Welcome back, ${user?.full_name || "customer"}! Logged in with Google 🎉`);
-        nav({ to: "/" });
-      }
-    } catch (err: any) {
-      setLoading(false);
-      toast.error(err?.message || "Google sign in failed");
-    }
-  };
-
-  const handleGoogleClick = () => {
-    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
-
-    if (!clientId || clientId === "undefined" || clientId.trim() === "") {
-      setPromptOpen(true);
+  useEffect(() => {
+    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
+    const target = container.current;
+    const unavailable = () => setStatus("Google sign-in is unavailable. Use email or phone.");
+    if (!clientId || !target) {
+      unavailable();
       return;
     }
 
-    setLoading(true);
-
-    // 1. GIS Token Client (Primary method for custom button - opens Google OAuth popup)
-    if (typeof window !== "undefined" && (window as any).google?.accounts?.oauth2) {
+    let active = true;
+    let busy = false;
+    async function signIn({ credential }: { credential: string }) {
+      if (!active || busy || !credential) return;
+      busy = true;
+      setStatus("Signing in…");
       try {
-        const tokenClient = (window as any).google.accounts.oauth2.initTokenClient({
-          client_id: clientId,
-          scope: "openid email profile",
-          callback: async (response: any) => {
-            if (response?.access_token) {
-              await handleGoogleTokenSuccess({ access_token: response.access_token });
-            } else {
-              setLoading(false);
-              if (response?.error && response.error !== "popup_closed_by_user") {
-                toast.error("Google sign in was cancelled or failed.");
-              }
-            }
-          },
-          error_callback: (err: any) => {
-            console.error("GIS Token Client error:", err);
-            setLoading(false);
-            setPromptOpen(true);
-          },
-        });
-        tokenClient.requestAccessToken();
-        return;
-      } catch (e) {
-        console.warn("GIS oauth2 init error, falling back to id client:", e);
+        const { user } = await apiClient.auth.googleLogin({ credential });
+        window.location.assign(user.role === "admin" ? "/admin" :
+          user.role === "delivery_boy" ? "/delivery" : "/");
+      } catch {
+        busy = false;
+        setStatus("Google sign-in failed. Try again or use email or phone.");
       }
     }
 
-    // 2. GIS ID Client (Fallback if oauth2 namespace is unavailable)
-    if (typeof window !== "undefined" && (window as any).google?.accounts?.id) {
-      try {
-        (window as any).google.accounts.id.initialize({
-          client_id: clientId,
-          callback: (response: any) => {
-            if (response?.credential) {
-              handleGoogleTokenSuccess({ credential: response.credential });
-            } else {
-              setLoading(false);
-            }
-          },
-          auto_select: false,
-        });
-
-        (window as any).google.accounts.id.prompt((notification: any) => {
-          if (notification.isNotDisplayed() || notification.isSkippedMoment() || notification.isDismissedMoment()) {
-            setLoading(false);
-            setPromptOpen(true);
-          }
-        });
-        return;
-      } catch (e) {
-        console.warn("GIS id client error:", e);
+    const src = "https://accounts.google.com/gsi/client";
+    const existing = document.querySelector<HTMLScriptElement>('script[src="' + src + '"]');
+    const script = existing || document.createElement("script");
+    const timer = window.setTimeout(unavailable, 15000);
+    const render = () => {
+      window.clearTimeout(timer);
+      const id = (window as any).google?.accounts?.id;
+      if (!id) return unavailable();
+      id.initialize({ client_id: clientId, callback: signIn, auto_select: false });
+      id.renderButton(target, { text: "continue_with", size: "large", theme: "outline" });
+      setStatus("");
+    };
+    if ((window as any).google?.accounts?.id) {
+      render();
+    } else {
+      script.addEventListener("load", render);
+      script.addEventListener("error", unavailable);
+      if (!existing) {
+        script.src = src;
+        script.async = true;
+        document.head.appendChild(script);
       }
     }
-
-    setLoading(false);
-    setPromptOpen(true);
-  };
-
-  const handlePromptSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email) return toast.error("Please enter a valid Google email address.");
-    handleGoogleTokenSuccess({ email: email.trim(), full_name: fullName.trim() || undefined });
-  };
+    return () => {
+      window.clearTimeout(timer);
+      active = false;
+      script.removeEventListener("load", render);
+      script.removeEventListener("error", unavailable);
+      target.replaceChildren();
+    };
+  }, []);
 
   return (
-    <>
-      <Button
-        type="button"
-        variant="outline"
-        onClick={handleGoogleClick}
-        disabled={loading}
-        className="w-full relative flex items-center justify-center gap-3 border-border hover:bg-accent/50 transition-all font-medium py-5 shadow-sm rounded-xl"
-      >
-        <GoogleIcon />
-        <span>{loading ? "Connecting to Google..." : label}</span>
-      </Button>
-
-      <Dialog open={promptOpen} onOpenChange={setPromptOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <GoogleIcon /> Google Sign In
-            </DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handlePromptSubmit} className="space-y-4 pt-2">
-            <p className="text-xs text-muted-foreground">
-              Enter your Google account email to sign in or create your JRG Chicken account instantly.
-            </p>
-            <div>
-              <Label htmlFor="g-email">Google Email Address *</Label>
-              <Input
-                id="g-email"
-                type="email"
-                placeholder="your.email@gmail.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-            <div>
-              <Label htmlFor="g-name">Your Full Name (Optional)</Label>
-              <Input
-                id="g-name"
-                type="text"
-                placeholder="e.g. Ramesh Kumar"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-              />
-            </div>
-            <Button type="submit" className="w-full bg-primary font-semibold" disabled={loading}>
-              {loading ? "Signing in..." : "Continue with Google Account"}
-            </Button>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </>
+    <div className="grid justify-items-center gap-2">
+      <div ref={container} />
+      {status && <span role="status" className="text-sm">{status}</span>}
+    </div>
   );
 }
 
 function AuthPage() {
-  const nav = useNavigate();
-  const { user, refetchUser } = useAuth();
+  const { user } = useAuth();
 
   useEffect(() => {
     if (!user) return;
@@ -237,53 +117,6 @@ function AuthPage() {
       window.location.href = "/delivery";
     }
   }, [user]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const hash = window.location.hash;
-    const search = window.location.search;
-    if (!hash && !search) return;
-
-    const params = new URLSearchParams(hash.replace(/^#/, "") || search.replace(/^\?/, ""));
-    const idToken = params.get("id_token") || params.get("credential");
-    const accessToken = params.get("access_token");
-    const error = params.get("error");
-
-    if (error) {
-      window.history.replaceState(null, "", window.location.pathname);
-      toast.error("Google authentication was cancelled or denied.");
-      return;
-    }
-
-    if (idToken || accessToken) {
-      window.history.replaceState(null, "", window.location.pathname);
-      (async () => {
-        try {
-          toast.loading("Authenticating with Google...", { id: "g-auth" });
-          const res = await apiClient.auth.googleLogin({
-            credential: idToken || undefined,
-            access_token: accessToken || undefined,
-          });
-          await refetchUser();
-          toast.dismiss("g-auth");
-
-          if (res.user?.role === "admin") {
-            toast.success("🎉 Welcome Admin! Your account has full Admin access.");
-            window.location.href = "/admin";
-          } else if (res.user?.role === "delivery_boy") {
-            toast.success(`Welcome ${res.user?.full_name || "Delivery Partner"}! 🚴`);
-            window.location.href = "/delivery";
-          } else {
-            toast.success(`Welcome back, ${res.user?.full_name || "customer"}! 🎉`);
-            nav({ to: "/" });
-          }
-        } catch (err: any) {
-          toast.dismiss("g-auth");
-          toast.error(err?.message || "Google authentication failed");
-        }
-      })();
-    }
-  }, []);
 
   return (
     <div className="min-h-screen bg-warm">
@@ -296,7 +129,7 @@ function AuthPage() {
           </p>
 
           <div className="mt-5">
-            <GoogleAuthButton label="Continue with Google" />
+            <GoogleAuthButton />
           </div>
 
           <div className="relative my-5 flex items-center justify-center">

@@ -9,6 +9,8 @@ RUN npm ci
 
 # Copy source code and build Vite static frontend
 COPY . .
+ARG VITE_GOOGLE_CLIENT_ID
+ARG VITE_APP_URL
 RUN npm run build
 
 # Stage 2: Production Server
