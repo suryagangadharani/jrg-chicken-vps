@@ -78,6 +78,21 @@ app.use(
     credentials: true,
   })
 );
+// Chrome verifies the signing certificate before hiding the toolbar in the Android app.
+// Serve this exact public path before auth and the SPA fallback.
+app.get("/.well-known/assetlinks.json", (_req, res) => {
+  res.json([{
+    relation: ["delegate_permission/common.handle_all_urls"],
+    target: {
+      namespace: "android_app",
+      package_name: "in.jrgchicken.orders",
+      sha256_cert_fingerprints: [
+        "0E:49:80:7B:2B:E4:60:12:BF:44:F4:80:46:D0:2F:D8:30:05:4F:5A:6A:8A:31:7E:4A:7C:63:AE:5B:37:87:05",
+      ],
+    },
+  }]);
+});
+
 app.use(express.json());
 app.use("/uploads", express.static(uploadsDir));
 app.use(authenticateToken);
